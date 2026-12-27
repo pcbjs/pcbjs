@@ -164,16 +164,16 @@ async function until(page, expression) {
   assert.fail(`Not observed: ${expression}\n${page.logs.join('\n')}\n${await evaluate(page, 'window.errors')} mode=${await evaluate(page, 'window.demo?.state.mode')}`)
 }
 const canvas = { '2d': '.board-svg', sch: '.sch-svg', '3d': '.view3d-canvas' }
-const state = (page, mode) =>
-  evaluate(page, mode === '3d' ? 'window.__pcbjs3d.camera.position.toArray()' : `document.querySelector('${canvas[mode]}').getAttribute('viewBox').split(' ').map(Number)`)
-async function settledViewBox(page, mode) {
+const pose = mode => (mode === '3d' ? 'window.__pcbjs3d.camera.position.toArray()' : `document.querySelector('${canvas[mode]}').getAttribute('viewBox').split(' ').map(Number)`)
+const state = (page, mode) => evaluate(page, pose(mode))
+async function settledView(page, mode) {
   await evaluate(
     page,
     `new Promise((resolve,reject)=>{
     let previous=null,stable=0;const start=performance.now();
-    const frame=()=>{const value=document.querySelector('${canvas[mode]}').getAttribute('viewBox').split(' ').map(Number);
+    const frame=()=>{const value=${pose(mode)};
       stable=previous&&value.every((v,i)=>v===previous[i])?stable+1:0;previous=value;
-      if(stable===3)return resolve();if(performance.now()-start>5000)return reject(new Error('viewBox did not settle: '+JSON.stringify(value)));
+      if(stable===3)return resolve();if(performance.now()-start>5000)return reject(new Error('View did not settle: '+JSON.stringify(value)));
       requestAnimationFrame(frame);
     };requestAnimationFrame(frame);
   })`,
@@ -292,8 +292,7 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
           assert.notDeepEqual(await state(page, mode), beforeOrbit, 'the camera orbits when a drag starts on a finding label')
         }
         await evaluate(page, `document.querySelector('${mode === '3d' ? '.view3d-buttons button' : '.bv-tools button'}').click()`)
-        if (mode === '3d') await sleep(500)
-        else await settledViewBox(page, mode)
+        await settledView(page, mode)
         await until(page, `!!document.querySelector(${JSON.stringify(target)})`)
         const before = await state(page, mode)
         const anchor = await evaluate(page, 'window.demo.store.sel.anchor')
@@ -301,7 +300,10 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         assert.ok(from[0] > 0 && from[0] < 480 && from[1] > 0 && from[1] < 540, `${mode} target in viewport: ${target} ${from}`)
         if (target.includes('drc') || target.includes('.lbl')) {
           await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0], y: from[1] })
-          await sleep(50)
+          const tip = mode === 'sch' ? '.sch-svg .drc-lines text' : '.view-bubble'
+          await until(page, `!!document.querySelector('${tip}')`)
+          const rule = await evaluate(page, `document.querySelector('${tip}').textContent.trim()`)
+          assert.equal(rule, { '2d': 'clearance', '3d': 'unconnected', sch: 'sch-dangling' }[mode], `${mode} shows only the rule on hover`)
           await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 490, y: 550 })
           await sleep(50)
           assert.equal(await evaluate(page, "document.querySelectorAll('.view-bubble').length"), 0, `${mode} finding tooltip clears on exit`)
@@ -412,7 +414,7 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         await sleep(100)
         assert.equal(await evaluate(page, 'window.commits'), 0, `${mode} pinch cannot commit an assist`)
         await evaluate(page, `document.querySelector('${mode === '3d' ? '.view3d-buttons button' : '.bv-tools button'}').click()`)
-        await sleep(500)
+        await settledView(page, mode)
         const projectTarget =
           mode === '3d'
             ? `(()=>{const c=window.__pcbjs3d.camera,v=c.position.clone().set(5,-16,window.__pcbjs3d.pcb.faceZ('F.Cu')).applyMatrix4(window.__pcbjs3d.pcb.root.matrixWorld).project(c),r=document.querySelector('.view3d-canvas').getBoundingClientRect();return [r.x+(v.x+1)*r.width/2,r.y+(1-v.y)*r.height/2]})()`
@@ -463,7 +465,7 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
           "document.querySelector('[data-drag-test]').remove();window.demo.store.edit.client=null;window.demo.store.edit.mode=null;window.demo.store.selectRef(null)",
         )
       }
-      for (const reason of ['blur']) {
+      {
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 200, y: 230 })
         await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 200, y: 230, button: 'left', buttons: 1, clickCount: 1 })
         await evaluate(
@@ -475,16 +477,7 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         await sleep(40)
         assert.equal(await evaluate(page, 'window.demo.store.hover.item'), null, `${mode} captured boundary exit clears hover`)
         assert.equal(await evaluate(page, "document.querySelectorAll('.view-bubble').length"), 0, `${mode} captured boundary exit clears tooltip`)
-        await evaluate(
-          page,
-          `(()=>{
-          const el=document.querySelector('${canvas[mode]}');
-          const event=(type,x,buttons)=>el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:1,pointerType:'mouse',button:0,buttons,clientX:x,clientY:230}));
-          if ('${reason}'==='blur') window.dispatchEvent(new Event('blur'));
-          else if ('${reason}'==='buttons') event('pointermove',225,0);
-          else event('${reason}',225,0);
-        })()`,
-        )
+        await evaluate(page, "window.dispatchEvent(new Event('blur'))")
         await sleep(300)
         const stopped = await state(page, mode)
         const anchor = await evaluate(page, 'window.demo.store.sel.anchor')
@@ -497,9 +490,9 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         const after = await state(page, mode)
         assert.ok(
           after.every((v, i) => Math.abs(v - stopped[i]) < 1e-8),
-          `${mode} ${reason} ends the drag`,
+          `${mode} blur ends the drag`,
         )
-        assert.equal(await evaluate(page, 'window.demo.store.sel.anchor'), anchor, `${mode} ${reason} cannot become a click`)
+        assert.equal(await evaluate(page, 'window.demo.store.sel.anchor'), anchor, `${mode} blur cannot become a click`)
       }
       progress(`${mode} interaction matrix complete`)
       await evaluate(page, 'window.demo.state.mounted=false')

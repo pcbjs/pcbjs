@@ -164,7 +164,6 @@ const isOut = (id: string) => !!props.iso && !(id && props.iso.findings.has(id))
 const dots = computed(() => findingDots(notes.value).filter(n => !isOut(n.id)))
 const dotXY = computed(() => dots.value.flatMap(n => [mirrorX(n.at[0]), n.at[1]]))
 const dotHover = ref<number | null>(null)
-const dotTipAt = ref<[number, number] | null>(null)
 const dotD = (n: FindingNote) => (dotShape(n) === 'diamond' ? `M${n.at[0]} ${n.at[1]}l0.0001 0.0001` : `M${n.at[0]} ${n.at[1]}h0`)
 const findingPaths = computed(() => {
   const by = new Map<string, { cls: string[]; d: string }>()
@@ -186,10 +185,6 @@ const dotsOn = computed(() => {
   })
   return out
 })
-const dotTip = computed(() => {
-  const n = dotHover.value === null ? null : dots.value[dotHover.value]
-  return n ? { text: dotTitle(n), severity: n.severity } : null
-})
 /** The dot under the pointer, one test on the set in board mm. */
 function dotAt(e: { clientX: number; clientY: number }): number | null {
   const [x, y] = toView(e)
@@ -198,6 +193,7 @@ function dotAt(e: { clientX: number; clientY: number }): number | null {
 // Only a hovered or selected finding gets a label.
 const hoverLine = ref<number | null>(null)
 const hoverFinding = ref<string | null>(null)
+const findingTip = computed(() => (hoverFinding.value ? notes.value.find(n => n.id === hoverFinding.value) : null))
 const sharedHoveredFindings = computed(
   () =>
     new Set(
@@ -542,8 +538,6 @@ function hoverNow() {
   cursor.value = boardAt(e)
   const dot = dotAt(e)
   dotHover.value = dot
-  const r = host.value?.getBoundingClientRect()
-  dotTipAt.value = dot !== null && r ? [e.clientX - r.left, e.clientY - r.top] : null
   if (dot !== null) {
     hoverLine.value = null
     hoverFinding.value = dots.value[dot].id
@@ -603,7 +597,6 @@ function onLeave() {
   hoverFinding.value = null
   hoverEl.value = null
   cursor.value = null
-  dotTipAt.value = null
 }
 
 watch(() => [prefs.drc, prefs.erc, prefs.parts, keyOfSite(props.board), props.board.drc, props.board.erc, props.iso], onLeave)
@@ -969,10 +962,10 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
       </button>
     </div>
 
-    <Bubble v-if="dotTip && dotTipAt" :x="dotTipAt[0]" :y="dotTipAt[1]" :severity="dotTip.severity">
-      {{ dotTip.text }}
+    <Bubble v-if="findingTip" :x="pointer[0]" :y="pointer[1]" :severity="findingTip.severity">
+      {{ dotTitle(findingTip) }}
     </Bubble>
-    <Bubble v-if="hoverInfo && !dotTip && !tl.drag.value && !as.on.value" :x="pointer[0]" :y="pointer[1]"
+    <Bubble v-if="hoverInfo && !findingTip && !tl.drag.value && !as.on.value" :x="pointer[0]" :y="pointer[1]"
       ><b>{{ hoverRef ? displayRef(board, hoverRef) : hoverInfo.kind }}</b
       ><span v-if="hoverInfo.net"> · {{ hoverInfo.net }}</span
       ><span> · {{ hoverInfo.layer }}</span></Bubble

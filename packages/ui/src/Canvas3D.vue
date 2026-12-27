@@ -139,6 +139,7 @@ const isShown = (id: string) => !props.iso || (!!id && props.iso.findings.has(id
 const notes = computed(() => findingNotes(props.board, allLines.value).filter(n => isShown(n.id)))
 const hoverLine = ref<number | null>(null)
 const hoverFinding = ref<string | null>(null)
+const findingTip = computed(() => (hoverFinding.value ? notes.value.find(n => n.id === hoverFinding.value) : null))
 const sharedHoveredFindings = computed(
   () =>
     new Set(
@@ -157,11 +158,7 @@ const visibleNotes = computed(() => {
 })
 const dotNotes = computed(() => findingDots(notes.value).filter(n => page[n.check] !== false))
 const dotIds = computed(() => new Set(dotNotes.value.map(n => n.id)))
-const dotTipAt = ref<[number, number] | null>(null)
-const dotTip = computed(() => {
-  const n = dotHover.value === null ? null : dotNotes.value[dotHover.value]
-  return n ? { text: dotTitle(n), severity: n.severity } : null
-})
+const tipAt = ref<[number, number]>([0, 0])
 const noteLayer = ref<HTMLDivElement | null>(null)
 // The labels sit above the canvas. The canvas keeps every gesture and tests these bounds on a click or hover.
 const labelHits: { note: FindingNote; x: number; y: number; w: number }[] = []
@@ -407,8 +404,7 @@ function dotAt(e: { clientX: number; clientY: number }): number | null {
   return dotUnder(dotXY, [e.clientX - r.left, e.clientY - r.top], DOT.hit)
 }
 /** The dot under the pointer drawn larger with its tooltip beside it; the one it leaves back at rest. */
-function setDotHover(i: number | null, at: [number, number] | null) {
-  dotTipAt.value = i === null ? null : at
+function setDotHover(i: number | null) {
   if (dotHover.value === i) return
   const prev = dotHover.value
   dotHover.value = i
@@ -1200,7 +1196,7 @@ function onMove(e: PointerEvent) {
     hover.value = null
     setHover(null)
     setLayerHover(null)
-    setDotHover(null, null)
+    setDotHover(null)
     return
   }
   if (!pointerInside(host.value, e)) return onLeave()
@@ -1216,13 +1212,14 @@ function hoverAt(e: PointerEvent) {
     y = e.clientY - r.top
   const label = labelAt(e)
   const dot = label ? null : dotAt(e)
-  setDotHover(dot, dot === null ? null : [x, y])
+  setDotHover(dot)
   const p = label || dot !== null ? null : pick(e)
   const line = label || dot !== null ? null : lineUnder()
   hoverLine.value = line
   const hit = dot !== null ? dotNotes.value[dot] : line !== null ? findLines.value[line]?.findings[0] : null
   hoverFinding.value = label?.id ?? hit?.id ?? null
   if (hoverFinding.value) {
+    tipAt.value = [x, y]
     hover.value = null
     setHover(null)
     setLayerHover(null)
@@ -1319,7 +1316,7 @@ function onLeave() {
   if (renderer) renderer.domElement.style.cursor = ''
   endPointer.value = null
   pendingHover = null
-  setDotHover(null, null)
+  setDotHover(null)
   tt.as.leave()
   hoverLine.value = null
   hoverFinding.value = null
@@ -1760,8 +1757,8 @@ onBeforeUnmount(() => {
         >
       </button>
     </div>
-    <Bubble v-if="dotTip && dotTipAt" :x="dotTipAt[0]" :y="dotTipAt[1]" :severity="dotTip.severity">
-      {{ dotTip.text }}
+    <Bubble v-if="findingTip" :x="tipAt[0]" :y="tipAt[1]" :severity="findingTip.severity">
+      {{ dotTitle(findingTip) }}
     </Bubble>
     <Bubble v-if="hover" :x="hover.x" :y="hover.y">
       <b>{{ hover.title }}</b> {{ hover.value }}<span v-if="hover.detail" class="view3d-detail"> · {{ hover.detail }}</span>

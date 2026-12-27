@@ -205,6 +205,8 @@ async function launch(bin, profile, port) {
     bin,
     [
       '--headless=new',
+      // Hosted Linux runners have no hardware GPU. Request ANGLE's software renderer explicitly.
+      ...(process.platform === 'linux' && process.env.GITHUB_ACTIONS ? ['--use-gl=angle', '--use-angle=swiftshader'] : []),
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -269,6 +271,10 @@ export async function cdp(url) {
     const m = JSON.parse(String(e.data))
     if (m.method) for (const fn of handlers.get(m.method) ?? []) fn(m.params)
     if (m.method === 'Runtime.consoleAPICalled') logs.push(`${m.params.type}: ${m.params.args.map(a => a.value ?? a.description).join(' ')}`)
+    if (m.method === 'Runtime.exceptionThrown') {
+      const { exception, text } = m.params.exceptionDetails
+      logs.push(exception?.description ?? text)
+    }
     const w = waiting.get(m.id)
     if (!w) return
     waiting.delete(m.id)
@@ -288,6 +294,17 @@ export async function evaluate(page, expression) {
   const r = await page.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
   return r.result.value
+}
+
+export async function until(page, expression, ms = 15000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+    try {
+      if (await evaluate(page, expression)) return true
+    } catch (error) {
+      if (!/Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id/.test(String(error))) throw error
+    }
+  }
+  throw new Error(`Timed out waiting for ${expression}\n${page.logs.slice(-10).join('\n')}`)
 }
 
 /** The module of one entry: its built modules under /p/<project>/, every project file under /f/<project>/. */

@@ -347,8 +347,8 @@ export class BoardScene {
       return { bare: one(shades.bare), copper: one(shades.copper) }
     }
     const silk = this.silkColor(b)
-    // A small depth-unit bias keeps mask rounding from tinting silk without a slope-dependent displacement.
-    const ink = () => std({ color: silk, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4 })
+    // Allow for subpixel triangle rounding on sloped faces, keeping the bias below a full pixel.
+    const ink = () => std({ color: silk, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1 / 64, polygonOffsetUnits: -4 })
     this.mats = {
       outer: std({ color: finish, roughness: 0.32, metalness: 0.75 }),
       inner: std({ color: COLORS.copper, roughness: 0.4, metalness: 0.6 }),

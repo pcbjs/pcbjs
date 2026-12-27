@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromes, launchAny, stopChrome, cdp, evaluate } from '../../scripts/browser-equality.mjs'
+import { chromes, launchAny, stopChrome, cdp, evaluate, until } from '../../scripts/browser-equality.mjs'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // pages.yml builds into its own folder
@@ -83,11 +83,6 @@ function serve() {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-
-async function until(page, expression, ms) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (await evaluate(page, expression)) return true
-  return false
-}
 
 test(
   'a page shows the posters without JavaScript and the live views with it, in Chromium',
