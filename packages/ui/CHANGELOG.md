@@ -1,5 +1,25 @@
 # @pcbjs/ui
 
+## 0.2.0
+
+### Minor Changes
+
+- [`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Mark circular plated through-hole pads that the board profile cuts with `castellated`. PCBJS checks the cut, shows the finished half-hole in board views, preserves drill and Gerber artwork, and adds the castellated-hole count and ordering instructions to fabrication packages. KiCad import carries the castellation property on through-hole pads imported as one item.
+
+- [`68d5b55`](https://github.com/pcbjs/pcbjs/commit/68d5b55a3fa2dd267c9a0f191a4446832da4bf22) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Control DRC and ERC overlays independently with error-count badges and visibility settings saved per PCB source. Hover a marker or connection for the rule name. Parts start visible each time the preview loads. The DRC and ERC sidebar groups findings by rule and shares hover and selection with the previews.
+
+- [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Upgrade the pcbjs packages together for 0.2.0. This release adds castellated pads, mechanical keepouts and cursor-based 3D navigation. Recheck existing boards for small gaps in copper that previously counted as connected.
+
+### Patch Changes
+
+- [`68d5b55`](https://github.com/pcbjs/pcbjs/commit/68d5b55a3fa2dd267c9a0f191a4446832da4bf22) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Orbit freely around the surface you grab in the 3D preview and scroll to zoom around the cursor. Drag on empty space to orbit around the view centre. Fit and exploded views preserve the viewing angle. Zooming out from a focused part or finding keeps copper, solder mask and silkscreen visually separated, including with software rendering.
+
+- [`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Require actual copper contact for connectivity and scale both board textures to fit the 3D renderer. Report part heights and their sources, keep compile logs out of inspect JSON, and check face-specific height and lead keepouts. Only height-limited keepouts depend on external model geometry. KiCad footprints can select a mounting pattern and widen silk strokes to the board minimum. Preserve copper in custom pads and resolve imported keepouts against the board stackup.
+- Updated dependencies [[`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118), [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610), [`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118)]:
+  - @pcbjs/core@0.2.0
+  - @pcbjs/export@0.2.0
+  - @pcbjs/step@0.2.0
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @pcbjs/fab
 
+## 0.2.0
+
+### Minor Changes
+
+- [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Upgrade the pcbjs packages together for 0.2.0. This release adds castellated pads, mechanical keepouts and cursor-based 3D navigation. Recheck existing boards for small gaps in copper that previously counted as connected.
+
+### Patch Changes
+
+- Updated dependencies [[`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118), [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610), [`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118)]:
+  - @pcbjs/core@0.2.0
+  - @pcbjs/lib@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

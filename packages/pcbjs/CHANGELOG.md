@@ -1,5 +1,28 @@
 # @pcbjs/pcbjs
 
+## 0.2.0
+
+### Minor Changes
+
+- [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610) Thanks [@zhangyx1998](https://github.com/zhangyx1998)! - Upgrade the pcbjs packages together for 0.2.0. This release adds castellated pads, mechanical keepouts and cursor-based 3D navigation. Recheck existing boards for small gaps in copper that previously counted as connected.
+
+### Patch Changes
+
+- Updated dependencies [[`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118), [`b1b67b7`](https://github.com/pcbjs/pcbjs/commit/b1b67b7f21559aeeb5ce2e397753f4bc48bf52c4), [`68d5b55`](https://github.com/pcbjs/pcbjs/commit/68d5b55a3fa2dd267c9a0f191a4446832da4bf22), [`68d5b55`](https://github.com/pcbjs/pcbjs/commit/68d5b55a3fa2dd267c9a0f191a4446832da4bf22), [`b1b67b7`](https://github.com/pcbjs/pcbjs/commit/b1b67b7f21559aeeb5ce2e397753f4bc48bf52c4), [`e46a2c2`](https://github.com/pcbjs/pcbjs/commit/e46a2c289bc3f26b14750124355ef80a97185610), [`41c41b9`](https://github.com/pcbjs/pcbjs/commit/41c41b9fb1fcbfa7aa5c6ab19f72888c3544c118)]:
+  - @pcbjs/core@0.2.0
+  - @pcbjs/compile@0.2.0
+  - @pcbjs/export@0.2.0
+  - @pcbjs/kicad@0.2.0
+  - @pcbjs/ui@0.2.0
+  - @pcbjs/cli@0.2.0
+  - @pcbjs/fab@0.2.0
+  - @pcbjs/lib@0.2.0
+  - @pcbjs/lsp@0.2.0
+  - @pcbjs/skills@0.2.0
+  - @pcbjs/step@0.2.0
+  - @pcbjs/ts-plugin@0.2.0
+  - @pcbjs/viewer@0.2.0
+
 ## 0.1.2
 
 ### Patch Changes
