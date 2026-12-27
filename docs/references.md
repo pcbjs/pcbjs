@@ -44,6 +44,7 @@ export default (
 | `offset` | mm in this board's frame, x right, y down, z up, applied last | |
 | `at: [x, y, z]` | anchor form: the other origin at x, y in the frame of the enclosing groups, its bottom face at z from this board's bottom face | |
 | `flip` | anchor form: turned over about its y axis, top face at z | false |
+| `show.asPart` | Use the referenced board as the local mating footprint’s body. Parts controls its visibility, its components retain their source colours and opacity defaults to 1. | false |
 | `show.outline` | 2D layer, `false` for none | `Dwgs.User` |
 | `show.bodies`, `opacity`, `color` | parts in 3D; 0 to 1; tint | |
 
@@ -112,7 +113,7 @@ A board names the points another board mates with, so the other board need not k
 | `reference-collision` | warning | a body or the slab of the other board reaches more than 0.1 mm into this slab or a body, using conservative vertical prisms; the mating pair is left out |
 
 - Two or more references are also checked against each other: `strip #2's board reaches 1.60 mm into strip #1's board`, numbered when they share a name.
-- A body is the Fab outline box at a height: the footprint's `height`, which always wins, else its model file's box top with `offset`, `rotate` and `scale`, else 0 for a bare hole, test pad or pogo target, else 1 mm. Mating parts that overlap never count.
+- A body is the Fab outline box at a height: the footprint's `height`, which always wins, else its generated model height or model file's box top with `offset`, `rotate` and `scale`, else 0 for a bare hole, test pad or pogo target, else 1 mm. Mating parts that overlap never count.
 - The box comes from `.pcbjs/models/<hash>.bin`; your own compile passes `CompileOptions.modelBox`, a function from a model spec to its box in the footprint frame.
 - For tilted boards, all slab vertices and all eight body-box corners contribute to the projected XY silhouette and minimum/maximum Z. Collision checks use their extruded vertical prisms, so arbitrary tilts can produce conservative false positives. Holes and cutouts do not establish mechanical clearance. Bodies use the footprint Fab bounds and resolved height described above; model overhangs outside those declared bounds need separate mechanical verification. This is not mesh-to-mesh collision certification.
 

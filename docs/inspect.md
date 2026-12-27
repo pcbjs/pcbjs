@@ -29,6 +29,7 @@ pcbjs inspect U1 GND J1/3 --lengths DATA   several answers from one compile
 - Pads, tracks, vias, zones and layer items print their uid beside the numeric `#id` of the compile; an item record has both as `ref` and `id`, a pad record its `uid`. A zone row lists `#id uid` per pour and `region:` hashes under a `plane:` query.
 - Coordinates and pad sizes are absolute board mm after rotation and flip, to 0.1 µm in `--json`; a pad's `footprintSize` and `footprintDrill` are the footprint's.
 - A round drill prints its diameter, a slot its board extent: `drill 1.70 x 0.60 slot`.
+- Each JSON part has `height` in mm above its mounting face and `heightFrom`. The source is `height` for an explicit value, `model` for a model height or transformed model top, `bare` for a bare hole or contact (0 mm), or `default` for the 1 mm display fallback. Verify fallback and model values against the fitted part before relying on them for enclosure clearance.
 - The part list has a `model` column and a closing `models` line; a part line `model <source>`, the record `model`: `file`, `generated`, `no model` or `no body`, 3d.md.
 
 ## A net

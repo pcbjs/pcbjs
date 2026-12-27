@@ -113,6 +113,7 @@ export function scheduler(slots: string[], tiers: Record<TierName, Tier>): Sched
     }
   }
   const pending = () => new Set([...wanted, ...edits.flatMap(e => e.slots)])
+  const lacks = (s: string, has: ReadonlySet<View>) => demand.has(s) && (demand.get(s)?.some(v => !has.has(v)) ?? true)
   const take = (tier: Tier, slots: string[], more: Iterable<string>): Run => {
     const views = new Map(slots.map(s => [s, tier.views(demand, s)] as const))
     const want = new Set([...wanted, ...more])
@@ -127,7 +128,7 @@ export function scheduler(slots: string[], tiers: Record<TierName, Tier>): Sched
     const waiting = pending()
     const observed = all.filter(s => waiting.has(s) && tiers.quiet.views(demand, s)?.length !== 0)
     // what no one observes goes stale until a view or a query asks
-    for (const s of waiting) if (!observed.includes(s) && !fresh.has(s)) unseen.set(s, unseen.get(s) ?? new Set())
+    for (const s of waiting) if (!observed.includes(s) && !fresh.has(s)) unseen.set(s, new Set())
     return take(tiers.quiet, observed, [])
   }
   const asking = (): Run => {
@@ -153,8 +154,7 @@ export function scheduler(slots: string[], tiers: Record<TierName, Tier>): Sched
     },
     demand(d, now) {
       demand = d
-      const lacks = (s: string, has: ReadonlySet<View>) => d.has(s) && (d.get(s)?.some(v => !has.has(v)) ?? true)
-      const lacking = [...unseen].filter(([s, has]) => lacks(s, has))
+      const lacking = [...unseen].filter(([s, has]) => !running?.views.has(s) && lacks(s, has))
       if (!lacking.length) return
       for (const [s] of lacking) wanted.add(s)
       quietAt = Math.min(quietAt ?? Infinity, now + GATHER_MS)
@@ -189,6 +189,11 @@ export function scheduler(slots: string[], tiers: Record<TierName, Tier>): Sched
         const has = r.partial.get(s)
         if (has) unseen.set(s, has)
         else unseen.delete(s)
+        // A new pane may have requested more views while this slot was compiling.
+        if (has && run.views.get(s) && lacks(s, has)) {
+          wanted.add(s)
+          quietAt ??= -Infinity
+        }
       }
       for (const s of r.left) wanted.add(s)
     },

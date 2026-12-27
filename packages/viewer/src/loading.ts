@@ -77,7 +77,7 @@ export function loadText(s: Load): string {
 export const loadBusy = (s: Load) => s.phase === 'starting' || s.phase === 'compiling' || s.phase === 'rendering'
 
 /** The look of the loading screen for the state, see boot-screen.js. */
-export const loadScreenState = (s: Load) => (s.phase === 'gone' ? 'gone' : s.phase === 'empty' ? 'idle' : 'loading')
+export const loadScreenState = (s: Load): 'gone' | 'idle' | 'loading' => (s.phase === 'gone' ? 'gone' : s.phase === 'empty' ? 'idle' : 'loading')
 
 /** 0 to 1 when the server reports it: entries done, and the router's legs within the current one or its current round; null otherwise. */
 export function loadProgress(s: Load): number | null {

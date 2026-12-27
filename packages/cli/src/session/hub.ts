@@ -170,6 +170,8 @@ export function sessionHub(server: ViteDevServer, ws: Workspace, shared: DevStat
       clientDir,
     })
     runtimes.set(sc, rt)
+    // New imports are not in the last successful module graph yet.
+    server.watcher.add(sc.dir)
     rt.on(projections(rt))
     rt.demand(demandOf(rt))
     announce()
@@ -189,8 +191,8 @@ export function sessionHub(server: ViteDevServer, ws: Workspace, shared: DevStat
       if (!rt) return null
     }
     rt.catchUp()
-    // a scope shown compiles what it never compiled or no one observed, every view of it
-    void rt.compiledOnce()
+    // Once the board list exists, session/observe requests any missing views.
+    void rt.compiledOnce('initial')
     if (ws.recent === sc) return rt
     const prev = ws.recent ? runtimes.get(ws.recent) : null
     ws.recent = sc
@@ -522,7 +524,10 @@ export function sessionHub(server: ViteDevServer, ws: Workspace, shared: DevStat
     shared.feed?.written(file)
     const sc = scopeOf(ws.scopes, file)
     if (sc && sameFile(file, sc.configFile)) return void reload(sc)
-    for (const rt of runtimes.values()) if (under(file, rt.root) && !under(file, clientDir)) rt.edit(null, false)
+    for (const rt of runtimes.values()) {
+      if (!rt.reaches(file)) continue
+      rt.edit(under(file, rt.root) ? null : file, false)
+    }
   }
   const typed = (file: string) => {
     const reached = [...runtimes.values()].filter(rt => rt.reaches(file))

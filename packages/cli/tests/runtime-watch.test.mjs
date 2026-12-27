@@ -83,10 +83,12 @@ test('compiling one board cannot bless an unreported disk edit of another board'
     changed() {},
     cancel() {},
     close: async () => {},
-    compile: async entry => {
+    compile: async (entry, job) => {
       const title = readFileSync(entry.file, 'utf8')
       calls.push([entry.rel, title])
-      return [{ entry, board: { name: entry.rel, title, drc: [], erc: [] }, site: { name: entry.rel }, hashes: {}, files: [entry.file] }]
+      const references = title === 'new while hidden' ? [{ files: [files[0]] }] : []
+      const board = { name: entry.rel, title, references, drc: [], erc: [] }
+      return [{ entry, board, site: { name: entry.rel }, hashes: {}, files: [entry.file], partial: job.want }]
     },
   }
   const scope = { cfg: { root }, entries: [], files: [], stamps: new Map(), state: { slots: files.map((file, i) => ({ entry: { file, rel: `${i}.tsx` } })), compiler } }
@@ -131,6 +133,26 @@ test('compiling one board cannot bless an unreported disk edit of another board'
     rt.demand(new Map(files.map(f => [f, null])))
     await idle()
     assert.ok(calls.some(([entry, title]) => entry === '1.tsx' && title === 'new while hidden'))
+    // Board B references A. Its deferred rebuild must not make the watcher rediscover A's edit.
+    rt.demand(new Map([[files[0], ['meta']]]))
+    writeFileSync(files[0], 'new shared revision')
+    rt.edit(files[0], false)
+    await idle()
+    rt.catchUp()
+    await rt.compiledOnce('listing')
+    assert.equal(rt.busy(), false, 'reopening A does not repeat a shared source edit')
+    assert.equal(calls.at(-1)[0], '0.tsx', 'the referenced board refresh leaves its hidden parent deferred')
+    await rt.compiledOnce()
+    assert.equal(snap.slots[0].compiled[0].board.title, 'new shared revision')
+    rt.demand(new Map())
+    const beforeCreation = calls.length
+    writeFileSync(join(root, 'new-module.ts'), 'new dependency')
+    rt.edit(null, false)
+    await idle()
+    assert.equal(calls.length, beforeCreation, 'unobserved boards wait for a query')
+    const result = await rt.settle(3000)
+    assert.equal(result.stale, null)
+    assert.equal(calls.length, beforeCreation + 2, 'a settled query consumes file-creation invalidations outside the old snapshot')
   } finally {
     await rt.close()
     rmSync(root, { recursive: true, force: true })

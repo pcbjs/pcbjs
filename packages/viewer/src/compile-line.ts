@@ -1,5 +1,4 @@
-// What a page says of the dev server's compile: the line on top while a recompile runs, its status, a held draft, the cover over a
-// first board until it has drawn, and the sync notice's actions.
+// What a page says of the dev server's compile: the line on top while a recompile runs, its status, a held draft, the first 3D render, and the sync notice's actions.
 import { computed, watch } from 'vue'
 import type { Shell } from '@pcbjs/ui'
 import { useLoad } from './load'
@@ -21,22 +20,18 @@ export function useCompileLine(shell: Shell) {
   const pane = computed(() => (shell.shown.value ? shell.pane(shell.shown.value.name) : null))
   const recompiling = computed(() => !!load.value?.shown && load.value.phase === 'compiling')
   // dev: a recompile keeps the board on show with a line on top and the status in the header, or in IDE mode the pane's button row
-  const loadStatus = computed(() => (recompiling.value ? loadText(load.value!) : ''))
+  const loadStatus = computed(() => {
+    const first3d = shell.current.value && pane.value?.mode === '3d' && !pane.value.failed3d && load.value?.phase === 'rendering'
+    return first3d || recompiling.value ? loadText(load.value!) : ''
+  })
   const holdText = computed(() => (live.hold ? `holding, ${live.hold.file}:${live.hold.line} has an error` : ''))
   const loadLine = computed(() => (recompiling.value ? loadProgress(load.value!) : null))
   // the stages of the compile, one segment each; a hit fills at once
   const segments = computed(() => (recompiling.value ? stageSegments(live.status) : []))
-  // the first board is covered until it has drawn
-  const covering = computed(() => {
-    const b = shell.current.value,
-      l = load.value,
-      p = pane.value
-    return !!b && !!l && !l.shown && l.phase !== 'gone' && !p?.failed3d && !(p?.mode === 'sch' && !b.schematic.drawing)
-  })
   const idleHint = computed(() => (ide.on ? 'or choose one in the Boards view of the pcbjs sidebar' : ''))
   const report = () => {
     if (live.notice?.url) window.open(live.notice.url, '_blank', 'noopener')
   }
-  return { load, recompiling, loadStatus, holdText, loadLine, segments, covering, idleHint, report }
+  return { load, recompiling, loadStatus, holdText, loadLine, segments, idleHint, report }
 }
 export type CompileLine = ReturnType<typeof useCompileLine>

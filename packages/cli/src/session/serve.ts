@@ -146,7 +146,7 @@ export async function serveSession(o: ServeOptions): Promise<Session | null> {
     if (ws.recent && gone.includes(ws.recent) && keep) await state.show?.(keep)
     for (const sc of gone) {
       void state.drop?.(sc)
-      server.watcher.unwatch([sc.configFile, ...sc.files].filter(f => f && inside(f)))
+      server.watcher.unwatch([sc.dir, sc.configFile, ...sc.files].filter(f => f && inside(f)))
       ws.scopes.splice(ws.scopes.indexOf(sc), 1)
     }
     for (const list of [ws.folders, server.config.server.fs.allow]) list.splice(0, list.length, ...list.filter(f => !inside(f)))

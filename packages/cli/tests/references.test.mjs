@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { referenceResolver, referenceStats, boardMeshDir } from '../dist/project/references.js'
 import { serveSession } from '../dist/session/serve.js'
+import { viewerClient } from './fixtures/viewer.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const roots = []
@@ -110,6 +111,8 @@ test('references: a cycle across entries is an error naming it, found in the chi
 
 test('references: the workspace server marks a scope stale when a board it references changes, and recompiles it when shown', async () => {
   const s = stack()
+  const nextEntry = join(s.b, 'next.tsx')
+  writeFileSync(nextEntry, board('B', 'Beta 3').replace('w={20}', 'w={24}'))
   const log = console.log
   console.log = () => {}
   let server, workspace, stop
@@ -119,8 +122,10 @@ test('references: the workspace server marks a scope stale when a board it refer
     console.log = log
   }
   server.config.logger.info = () => {}
+  let viewer
   try {
-    const base = `http://127.0.0.1:${server.httpServer.address().port}`
+    const { port } = server.httpServer.address()
+    const base = `http://127.0.0.1:${port}`
     const scope = slug => workspace.scopes.find(x => x.slug === slug)
     const refTitle = () => scope('a').state?.slots[0].compiled?.[0].board.references?.[0].title
     const until = async (fn, what) => {
@@ -129,6 +134,11 @@ test('references: the workspace server marks a scope stale when a board it refer
     }
     await fetch(`${base}/__pcbjs/scope/a`)
     assert.equal(refTitle(), 'Beta 1')
+    const { mesh } = scope('a').state.slots[0].compiled[0].board.references[0]
+    const response = await fetch(`${base}/__pcbjs/model/boards/${mesh}`)
+    assert.equal(response.status, 200)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), readFileSync(join(boardMeshDir(s.a), `${mesh}.bin`)))
+    assert.equal((await fetch(`${base}/__pcbjs/model/boards/${'0'.repeat(64)}`)).status, 404)
     assert.ok(
       scope('a').files.some(f => sameFile(f, join(s.b, 'pcb.tsx'))),
       "the referenced entry is in the scope's files",
@@ -140,7 +150,23 @@ test('references: the workspace server marks a scope stale when a board it refer
     await fetch(`${base}/__pcbjs/scope/a`)
     await until(() => refTitle() === 'Beta 2', 'shown again, it recompiles with the new reference')
     assert.equal(scope('a').stale, false)
+
+    viewer = await viewerClient(port, { board: 'A', scope: 'a', facets: ['meta', 'layers', 'shapes', 'model', 'findings'] })
+    const from = viewer.got.length
+    const a = join(s.a, 'pcb.tsx')
+    writeFileSync(a, readFileSync(a, 'utf8').replace('../b/pcb.tsx', '../b/next.tsx'))
+    const updated = await viewer.next('pcbjs:facet', { from, pred: f => f.facet === 'meta' && f.data.references?.[0].title === 'Beta 3' })
+    assert.ok(updated, 'the observed 3D view streams the new reference')
+    const nextMesh = updated.data.references[0].mesh
+    assert.notEqual(nextMesh, mesh)
+    assert.equal((await fetch(`${base}/__pcbjs/model/boards/${nextMesh}`)).status, 200)
+    assert.ok(!('referenceMeshes' in updated), 'worker paths stay on the server')
+    assert.equal(refTitle(), 'Beta 2', 'the partial compile leaves the full snapshot intact')
+    await until(() => scope('a').files.some(f => sameFile(f, nextEntry)), 'a partial reference is watched')
+    writeFileSync(nextEntry, board('B', 'Beta 4'))
+    assert.ok(await viewer.next('pcbjs:facet', { from, pred: f => f.facet === 'meta' && f.data.references?.[0].title === 'Beta 4' }))
   } finally {
+    viewer?.close()
     await stop('test')
   }
 })

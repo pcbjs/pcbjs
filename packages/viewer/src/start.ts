@@ -21,7 +21,7 @@ declare global {
 /** What a page needs of @pcbjs/ui, which every one of its entries exports. */
 export type Ui = Pick<
   typeof UI,
-  'STORE' | 'afterMount' | 'configure' | 'connect' | 'createViewer' | 'parseIdeQuery' | 'parseViewQuery' | 'scopeOfPath' | 'sessionSocket' | 'sessionUrl'
+  'STORE' | 'afterMount' | 'configure' | 'connect' | 'createViewer' | 'onPainted' | 'parseIdeQuery' | 'parseViewQuery' | 'scopeOfPath' | 'sessionSocket' | 'sessionUrl'
 >
 
 /** Start the page with `root` as its app, given `props`. */
@@ -33,7 +33,7 @@ export async function start(ui: Ui, root: Component, props: Record<string, unkno
   // in dev the page is a client of its session, on one socket; Vite's own carries only the hot updates of the viewer's source
   const transport = import.meta.hot ? ui.sessionSocket(ui.sessionUrl(location)) : null
   // until the first board draws the boot screen follows the session's status
-  const load = transport ? startLoad(transport, window.__PCBJS_BOOT__ ?? null) : null
+  const load = transport ? startLoad(transport, window.__PCBJS_BOOT__ ?? null, ui.onPainted) : null
   const boot = load ? createApp(Boot).provide(LOAD, load) : null
   // the server inlines the first paint of the boot screen, see boot.css
   const bootEl = boot ? (document.getElementById('pcbjs-boot') ?? Object.assign(document.body.appendChild(document.createElement('div')), { className: 'boot' })) : null

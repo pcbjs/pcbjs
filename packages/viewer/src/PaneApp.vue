@@ -11,7 +11,7 @@ defineProps<{ pane: Component }>()
 const shell = inject<Shell>(Symbol.for('pcbjs:store'))!
 const { ide, state } = shell
 const line = useCompileLine(shell)
-const { load, loadStatus, holdText, covering, idleHint } = line
+const { load, loadStatus, holdText, idleHint } = line
 const error = shell.currentError
 const drawer = computed(() => (shell.shown.value ? shell.pane(shell.shown.value.name).drawer : null))
 // the pane remounts for each board shown
@@ -25,9 +25,6 @@ const paneKey = computed(() => shell.shown.value?.name ?? '')
       <template #empty>
         <LoadScreen v-if="!error && load" :hint="idleHint" />
         <div v-else-if="!error" class="empty">{{ state.loading ? 'Loading…' : 'Compiling…' }}</div>
-      </template>
-      <template #overlay>
-        <LoadScreen v-if="covering" class="cover" />
       </template>
     </component>
   </div>

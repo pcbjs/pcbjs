@@ -73,9 +73,9 @@ const routeName = computed(() => (route.value.page === 'board' ? route.value.nam
 function onSwitch(e: Event) {
   chooseBoard((e.target as HTMLSelectElement).value)
 }
-// dev: the compile's line, status and cover
+// dev: compile progress and loading status
 const line = useCompileLine(shell)
-const { load, loadStatus, holdText, covering, idleHint } = line
+const { load, loadStatus, holdText, idleHint } = line
 </script>
 
 <template>
@@ -194,9 +194,6 @@ const { load, loadStatus, holdText, covering, idleHint } = line
       <template #empty>
         <LoadScreen v-if="!error && load" :hint="idleHint" />
         <div v-else-if="!error" class="empty">{{ state.loading ? 'Loading…' : 'Compiling…' }}</div>
-      </template>
-      <template #overlay>
-        <LoadScreen v-if="covering" class="cover" />
       </template>
     </BoardPage>
   </div>

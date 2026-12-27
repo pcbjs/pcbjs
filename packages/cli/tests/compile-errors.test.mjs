@@ -215,6 +215,26 @@ test('preview payloads and error events carry source context without internal st
     const fallback = await (await fetch(base + '/__pcbjs/scope/' + slug)).json()
     assert.equal(fallback.boards[0].facets.meta.stale, true)
     assert.equal(fallback.boards[0].facets.meta.halted, undefined, 'last good geometry is never labelled as a current-source prefix')
+    failure = null
+    recovered = null
+    writeFileSync(
+      join(root, 'pcb.tsx'),
+      `import PCB from '@pcbjs/core'
+import { width } from './domains/later'
+export default <PCB name="Recovered"><rect layer="Edge.Cuts" x={0} y={0} w={width} h={10}/></PCB>`,
+    )
+    const missingBy = Date.now() + 10000
+    while (!failure?.text.includes('./domains/later') && Date.now() < missingBy) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.ok(failure?.text.includes('./domains/later'), 'the missing module is reported')
+    mkdirSync(join(root, 'domains'))
+    writeFileSync(join(root, 'domains/later.tsx'), 'export const width = 10\n')
+    const createdBy = Date.now() + 10000
+    while (!recovered && Date.now() < createdBy) await new Promise(resolve => setTimeout(resolve, 50))
+    assert.ok(recovered, 'creating a missing module clears the live error without touching the importer')
+    assert.equal(recovered.boards[0].facets.meta.name, 'Recovered')
+    const checked = await client.request('session/check', {})
+    assert.equal(checked.value.result, 'ok')
+    assert.equal(checked.stale, null)
   } finally {
     client?.close()
     await server?.stop()

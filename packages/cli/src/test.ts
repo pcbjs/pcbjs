@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { boardApi, type Board } from '@pcbjs/compile/query'
 import { variantSlug } from '@pcbjs/core/internal/variants'
+import { modelBounds } from './project/models.js'
 import type { TestBoard } from './project/test-dir.js'
 
 export type { Board }
@@ -31,7 +32,7 @@ export function board(name?: string, o: { target?: string } = {}): Board {
   if (!of.length) throw new Error(`no board ${want}; boards: ${names.join(', ')}`)
   const t = o.target ? of.find(b => b.target === o.target || (b.target !== null && variantSlug(b.target) === o.target)) : of[0]
   if (!t) throw new Error(`no target ${o.target} of ${want}; targets: ${of.map(b => b.target).join(', ')}`)
-  const api = boardApi({ board: t.board, findings: t.findings, snapshot: t.snapshot, root: t.root })
+  const api = boardApi({ board: t.board, findings: t.findings, snapshot: t.snapshot, root: t.root, modelBox: modelBounds(t.root) })
   loaded.set(key, api)
   return api
 }

@@ -4,6 +4,7 @@ import { variantSlug } from '@pcbjs/core/internal/variants'
 import { RefError } from '@pcbjs/core/ref'
 import type { Finding } from '@pcbjs/export/internal/findings'
 import type { BoardOut } from './project.js'
+import { modelBounds } from './models.js'
 import type { ReportSlot } from './report.js'
 
 export interface QBoard {
@@ -28,7 +29,7 @@ export function snapshotBoards(slots: ReportSlot[], snapshot: string, root: stri
         entry: c.entry.rel,
         compiled: c,
         findings: f,
-        api: boardApi({ board: c.board, findings: f, snapshot, root }),
+        api: boardApi({ board: c.board, findings: f, snapshot, root, modelBox: modelBounds(root) }),
       }
     })
 }

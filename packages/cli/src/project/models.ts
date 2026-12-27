@@ -117,6 +117,10 @@ const orNull = <T>(f: () => T): T | null => {
 /** See CompileOptions.modelBox: synchronous, so a new file converts once in a child process; it also points the model fetch at this project. */
 export function modelBoxLoader(root: string): ModelBoxLoader {
   installModelFetch(root)
+  return modelBounds(root)
+}
+
+export function modelBounds(root: string): ModelBoxLoader {
   return spec => {
     const hash = spec.path ? stepMeshKey(spec.path) : null
     if (!hash || !spec.path) return null

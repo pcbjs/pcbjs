@@ -41,7 +41,6 @@ export function installRange(version: string): string {
   return tag === 'latest' ? `~${version.split('.').slice(0, 2).join('.')}.0` : tag
 }
 
-/** latest holds the 0.0.0 placeholder while the packages are in beta, so the fix names the running line. */
 export const UPDATE_COMMAND = `npm install @pcbjs/pcbjs@${distTag(cliVersion())}`
 
 /** major.minor, so 0.0.1 and 0.0.2 agree and 0.1.0-beta.1 and 0.1.3 agree. */

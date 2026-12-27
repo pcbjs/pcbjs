@@ -17,7 +17,7 @@ import { strip, errorText, errorTrace } from '../project/errors.js'
 import { holdIn, type Drafts } from './drafts.js'
 import type { StageStatus } from '../project/facets.js'
 import type { BoardOut, Compiled, Preview } from '../project/project.js'
-import { referenceFiles } from '../project/references.js'
+import { referenceFiles, referenceMeshPaths } from '../project/references.js'
 import type { Scope, ScopeBoards } from './scope-state.js'
 import { changedSince, stampFiles } from './scopes.js'
 import { facetStore, type FacetStore } from './facet-store.js'
@@ -58,6 +58,7 @@ export interface ProjectRuntime {
   readonly facets: FacetStore
   compiler(): Compiler
   graph(): ModuleLookup
+  referenceMeshes(hash: string): Iterable<string>
   /** whether the project's compile reads the file, or would: under its root, in its module graph or a referenced board's files */
   reaches(file: string): boolean
   /** an edit of a file, null for one that names none; `typed` an editor's text that waits for typing to pause */
@@ -66,8 +67,8 @@ export interface ProjectRuntime {
   demand(d: Demand): void
   /** a draft of the project began or stopped holding the compile */
   held(file: string, line: number | null): void
-  /** compile what was never compiled or only for some views, every view of it */
-  compiledOnce(): Promise<void>
+  /** A preview needs the initial board list. A scope listing also needs edits made while hidden. */
+  compiledOnce(need?: 'initial' | 'listing' | 'full'): Promise<void>
   /** settle before answer: wait for the files to stop changing, compile what changed, answer within `ms` */
   settle(ms: number): Promise<{ snap: Snapshot | null; stale: Stale | null }>
   refresh(entries: string[], policy: 'stages' | 'all' | 'warm', ms: number): Promise<void>
@@ -130,6 +131,8 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     tiers(hooks.tiers),
   )
   const facets = facetStore()
+  const streamedMeshes = new Map<string, Map<string, Map<string, string>>>()
+  const partialReferences = new Map<string, string[]>()
   const lastGood = new Map<string, Held[]>()
   const lockModels = new Map<string, { boards: Held[]; views: Set<View>; inputs: Pick<Snapshot, 'stamps' | 'overlay'> }>()
   const listeners = new Set<(e: CompileEvent) => void>()
@@ -162,7 +165,8 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
   // nothing compiled yet, nothing reached: the compile thread is made by the first compile
   const graph = (): ModuleLookup => state.compiler?.graph() ?? { getModulesByFile: () => undefined }
   const imported = (file: string) => state.compiler?.imported(file) ?? new Set([file])
-  const referencedBy = (s: Slot, file: string) => !!s.compiled && referenceFiles(s.compiled).some(f => sameFile(f, file))
+  const referencesOf = (s: Slot) => [...referenceFiles(s.compiled ?? []), ...(partialReferences.get(s.entry.file) ?? [])]
+  const referencedBy = (s: Slot, file: string) => referencesOf(s).some(f => sameFile(f, file))
   const referenced = (file: string) => state.slots.some(s => referencedBy(s, file))
   const own = (file: string) => under(file, root) && !under(file, hooks.clientDir) && !fileKey(file).includes('/.pcbjs/') && !fileKey(file).includes('/node_modules/')
   // every board without a file; one that failed last time is always affected
@@ -203,7 +207,7 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     const out = new Set<string>(cfg.configFile ? [cfg.configFile] : [])
     for (const sl of state.slots) {
       for (const f of imported(sl.entry.file)) if (!fileKey(f).includes('/node_modules/') && !f.startsWith('\0')) out.add(f)
-      for (const f of referenceFiles(sl.compiled ?? [])) out.add(f)
+      for (const f of referencesOf(sl)) out.add(f)
     }
     return out
   }
@@ -366,30 +370,48 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
           progress,
           stage,
           ...(want ? { want } : {}),
-          // the stages stream their facets while the project has viewers; the finished board reaches the store whatever
-          ...(hooks.viewers() > 0 ? { facet: f => live() && emit({ t: 'facet', project: root, facet: { ...f, run: id } }) } : {}),
+          // Partial runs have no whole board to replay if the viewer disconnects mid-build.
+          ...(want || hooks.viewers() > 0
+            ? {
+                facet: ({ referenceMeshes, ...f }) => {
+                  if (!live()) return
+                  if (referenceMeshes) {
+                    let targets = streamedMeshes.get(entry)
+                    if (!targets) streamedMeshes.set(entry, (targets = new Map()))
+                    targets.set(f.target ?? '', new Map(referenceMeshes))
+                  }
+                  emit({ t: 'facet', project: root, facet: { ...f, run: id } })
+                },
+              }
+            : {}),
         })
         if (!live()) {
           cancelled = true
           left.push(...slots.slice(i).map(x => x.entry.file))
           break
         }
-        lockModels.set(s.entry.file, { boards: out, views: viewsOf(want), inputs: { ...inputs, stamps: new Map([...stampFiles(out.flatMap(c => c.files)), ...inputs.stamps]) } })
+        const refs = referenceFiles(out)
+        lockModels.set(s.entry.file, {
+          boards: out,
+          views: viewsOf(want),
+          inputs: { ...inputs, stamps: new Map([...stampFiles([...out.flatMap(c => c.files), ...refs]), ...inputs.stamps]) },
+        })
         if (out[0]?.partial) {
+          partialReferences.set(s.entry.file, refs)
           partial.set(s.entry.file, viewsOf(want))
           continue
         }
+        partialReferences.delete(s.entry.file)
         rebuilds.delete(s.entry.file)
         s.compiled = out
+        streamedMeshes.delete(entry)
         lastGood.set(s.entry.file, out)
         markDraft(s.compiled, s.entry.file)
         s.compiled.forEach(remeta)
         s.error = null
         s.failure = undefined
         // a board served from the cache has no module graph, so its stamps come from the files its compile read
-        s.stamps = stampFiles(s.compiled[0].files.filter(f => !fileKey(f).includes('/node_modules/') && !f.startsWith('\0')).concat(referenceFiles(s.compiled)))
-        // referenced boards compile in their own process, so the watcher follows their files here
-        if (referenceFiles(s.compiled).length) hooks.watch(referenceFiles(s.compiled))
+        s.stamps = stampFiles(s.compiled[0].files.filter(f => !fileKey(f).includes('/node_modules/') && !f.startsWith('\0')).concat(refs))
         s.doneAt = Date.now()
         done.push(s)
       } catch (e: any) {
@@ -399,6 +421,8 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
           left.push(...slots.slice(i).map(x => x.entry.file))
           break
         }
+        partialReferences.delete(s.entry.file)
+        streamedMeshes.delete(entry)
         rebuilds.delete(s.entry.file)
         failed(s, e, id)
       }
@@ -550,7 +574,7 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     while (Date.now() < deadline && !hooks.closing()) {
       const snap = current()
       // a held draft compiles for a query as the repair makes it
-      if (!staleOf(snap, nowOf()) && !holdIn(drafts(), root)) return { snap, stale: null }
+      if (!staleOf(snap, nowOf()) && !sched.fresh().size && !sched.unseen().size && !holdIn(drafts(), root)) return { snap, stale: null }
       if (sched.running()) {
         await within(ended, deadline)
         continue
@@ -603,8 +627,20 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     facets,
     compiler,
     graph,
+    *referenceMeshes(hash) {
+      for (const targets of streamedMeshes.values())
+        for (const meshes of targets.values()) {
+          const path = meshes.get(hash)
+          if (path) yield path
+        }
+      const boards: BoardOut[] = state.slots.flatMap(s => s.compiled ?? [])
+      if (state.preview) boards.push(state.preview.compiled)
+      for (const { board } of boards) for (const [mesh, path] of referenceMeshPaths(root, board)) if (mesh === hash) yield path
+    },
     reaches: file => own(file) || scope.files.some(f => sameFile(f, file)) || [...(graph().getModulesByFile(file) ?? [])].length > 0 || referenced(file),
     edit(file, typed) {
+      // Record a disk notification once, even if a hidden board also depends on the file.
+      if (!typed && file && scope.stamps.has(file)) scope.stamps.set(file, stampFiles([file]).get(file)!)
       const pv = state.preview
       if (pv && (!file || sameFile(file, pv.file) || entriesReaching(graph().getModulesByFile(file), [pv.file])?.size)) previewDirty = true
       stop()
@@ -622,8 +658,11 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
       pump()
     },
     held: (file, line) => emit({ t: 'held', project: root, file, line }),
-    async compiledOnce() {
-      if (sched.fresh().size || sched.unseen().size) await query()
+    async compiledOnce(need = 'full') {
+      const unseen = sched.unseen()
+      // A hidden scope needs its board list refreshed. A live one catches up per board via observe.
+      const hidden = need === 'listing' && [...unseen.values()].every(views => !views.size)
+      if (sched.fresh().size || (unseen.size && (need === 'full' || hidden))) await query()
     },
     settle,
     refresh(entries, policy, ms) {
@@ -668,7 +707,6 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     catchUp() {
       for (const [file, stamp] of stampFiles(scope.stamps.keys())) {
         if (scope.stamps.get(file) === stamp) continue
-        scope.stamps.set(file, stamp)
         state.compiler?.changed([file])
         this.edit(file, false)
       }
@@ -680,6 +718,8 @@ export function projectRuntime(scope: Scope, hooks: RuntimeHooks): ProjectRuntim
     async close() {
       closed = true
       lockModels.clear()
+      streamedMeshes.clear()
+      partialReferences.clear()
       if (timer) clearTimeout(timer)
       stop()
       for (const done of asked.splice(0)) done()

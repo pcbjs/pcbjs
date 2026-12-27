@@ -88,7 +88,7 @@ const sha = (f: string): string => {
 
 /** Every file's path and content, the reference format and its model converters. */
 export function graphHash(hashes: Record<string, string>): string {
-  const h = createHash('sha256').update(`pcbjs-reference v${REFERENCE_VERSION} models ${MODELS_VERSION} converter ${CONVERTER_VERSION}\0`)
+  const h = createHash('sha256').update(`pcbjs-reference v${REFERENCE_VERSION} mesh 4 models ${MODELS_VERSION} converter ${CONVERTER_VERSION}\0`)
   for (const f of Object.keys(hashes).sort()) h.update(`${f}\0${hashes[f]}\0`)
   return h.digest('hex')
 }
@@ -159,7 +159,7 @@ function resolveEntry(root: string, chain: Link[], file: string): ReferencedBoar
   return board
 }
 
-// by hash, for the dev endpoint and the build
+// by hash, for the build
 const MESHES = Symbol.for('pcbjs.cli.references.meshes')
 const meshPaths = (): Map<string, string> => ((globalThis as any)[MESHES] ??= new Map())
 
@@ -337,19 +337,28 @@ export function linkReferences(c: Compiled, entries: { file: string }[]): void {
   for (const [i, r] of (c.board.references ?? []).entries()) if (ours.has(r.entry) && c.site.references?.[i]) c.site.references[i].page = r.name
 }
 
+/** Paths the dev server can serve for references in a board. */
+export function referenceMeshPaths(root: string, board: Pick<Board, 'references'>): [hash: string, path: string][] {
+  return (board.references ?? []).flatMap(ref =>
+    ref.mesh ? [[ref.mesh, isPackageSpec(ref.path) ? join(dirname(ref.entry), 'mesh.bin') : join(boardMeshDir(root), `${ref.mesh}.bin`)]] : [],
+  )
+}
+
 /** GET /__pcbjs/model/boards/<hash> answers with the mesh of a referenced board. */
-export function referenceMiddleware(): Connect.NextHandleFunction {
+export function referenceMiddleware(paths: (hash: string) => Iterable<string>): Connect.NextHandleFunction {
   return (req, res, next) => {
     const url = (req.url ?? '').split('?')[0]
     if (!url.startsWith('/__pcbjs/model/boards/')) return next()
     const hash = url.slice('/__pcbjs/model/boards/'.length)
     let bin: Buffer | null = null
-    const path = HASH.test(hash) ? meshPaths().get(hash) : undefined
-    if (path)
-      try {
-        bin = readFileSync(path)
-      } catch {
-        /* below */
+    if (HASH.test(hash))
+      for (const path of paths(hash)) {
+        try {
+          bin = readFileSync(path)
+          break
+        } catch {
+          // Another project may provide the same mesh.
+        }
       }
     if (!bin) {
       res.statusCode = 404

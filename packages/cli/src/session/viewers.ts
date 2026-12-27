@@ -477,7 +477,7 @@ export function viewerTools(h: Hub): ToolHooks & { views: Pick<Handlers, ViewMet
     if (!isViewer(c)) return
     const rt = runtimeOfClient(c)
     c.event('pcbjs:status', h.status(rt?.root ?? null))
-    void rt?.compiledOnce()
+    void rt?.compiledOnce('initial')
     c.event('pcbjs:editor', { attached: editorAttached() })
     if (c.mode === 'rw') c.event('pcbjs:agents', agentsNow())
     c.onClose(() => relay({ board: c.observe?.board ?? undefined, hover: null }, c))
@@ -507,7 +507,10 @@ export function viewerTools(h: Hub): ToolHooks & { views: Pick<Handlers, ViewMet
       if (f || !first) c.event('pcbjs:assist:focus', { board: o.board, handle: f?.handle ?? null })
       if (!first) c.event('pcbjs:grid', { board: o.board, grid: null })
     }
-    if (rt && o.board) for (const f of rt.facets.lacking(o.board, o.target, o, hashes(p?.held), false)) c.post(facetFrame(f))
+    if (rt && o.board) {
+      const snapshot = switched ? rt.current()?.run : undefined
+      for (const f of rt.facets.lacking(o.board, o.target, o, hashes(p?.held), snapshot)) c.post(facetFrame(f))
+    }
     h.demand()
     return null
   }
@@ -538,7 +541,7 @@ export function viewerTools(h: Hub): ToolHooks & { views: Pick<Handlers, ViewMet
   const resync = (p: any, c: Client) => {
     const rt = runtimeOfClient(c)
     const board = typeof p?.board === 'string' ? p.board : c.observe?.board
-    if (rt && board) for (const f of rt.facets.lacking(board, typeof p?.target === 'string' ? p.target : null, c.observe, {}, true)) c.post(facetFrame(f))
+    if (rt && board) for (const f of rt.facets.lacking(board, typeof p?.target === 'string' ? p.target : null, c.observe, {})) c.post(facetFrame(f))
     h.beatTo(c)
     const root = rt?.root ?? h.ws.folders[0]
     const body = incidentOf(p, c, rt)

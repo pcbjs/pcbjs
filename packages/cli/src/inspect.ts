@@ -29,6 +29,18 @@ export interface InspectOptions {
 }
 
 export async function inspect(opts: InspectOptions): Promise<number> {
+  if (!opts.json) return runInspect(opts)
+  // Project configuration, board code and loaders may log during a cold compile.
+  const { log, info, debug } = console
+  console.log = console.info = console.debug = console.error
+  try {
+    return await runInspect(opts)
+  } finally {
+    Object.assign(console, { log, info, debug })
+  }
+}
+
+async function runInspect(opts: InspectOptions): Promise<number> {
   process.env.NODE_ENV ??= 'production'
   const requests: InspectRequest[] = opts.requests ?? [
     { ...(opts.query !== undefined ? { query: opts.query } : {}), ...(opts.lengths ? { lengths: true } : {}), ...(opts.layer ? { layer: opts.layer } : {}) },
@@ -38,7 +50,7 @@ export async function inspect(opts: InspectOptions): Promise<number> {
   if (cfg.entries.length > 1) throw new Error(`inspect looks at one board, name its entry: ${cfg.entries.map(e => `pcbjs inspect ${e.rel}`).join(', ')}`)
   const entry = cfg.entries[0]
   const print = (results: InspectResult[]) => {
-    for (const l of inspectOutput(results, requests, !!opts.json)) console.log(l)
+    for (const l of inspectOutput(results, requests, !!opts.json)) process.stdout.write(l + '\n')
     return results.every(r => r.found) ? 0 : 1
   }
   if (opts.fresh) freshCache(cfg.root, opts.fresh === 'all')

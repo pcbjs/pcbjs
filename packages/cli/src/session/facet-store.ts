@@ -60,10 +60,13 @@ export function facetStore() {
       }
       return out
     },
-    /** What a viewer lacks of a board among the facets it observes, by the hashes it holds; every such held facet with `all`. */
-    lacking(board: string, target: string | null, o: Observe | null, has: Record<string, string>, all: boolean): FacetMsg[] {
+    /** A new page holds the last full snapshot. Checks may match its hash but belong to newer geometry. */
+    lacking(board: string, target: string | null, o: Observe | null, has: Record<string, string>, snapshot?: Run): FacetMsg[] {
       const m = held.get(key(board, target)) ?? [...held.entries()].find(([k]) => k.startsWith(`${board}|`))?.[1]
-      return [...(m?.values() ?? [])].filter(f => (all || has[f.facet] !== f.hash) && (!o || EVERY.has(f.facet) || o.facets.includes(f.facet)))
+      return [...(m?.values() ?? [])].filter(f => {
+        if (o && !EVERY.has(f.facet) && !o.facets.includes(f.facet)) return false
+        return has[f.facet] !== f.hash || (snapshot !== undefined && (f.facet === 'findings' || f.facet === 'fab') && f.run > snapshot)
+      })
     },
   }
 }

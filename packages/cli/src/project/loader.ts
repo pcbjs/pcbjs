@@ -94,14 +94,16 @@ async function withCode<T>(server: ViteDevServer, code: CodeOf, fn: () => Promis
 async function evaluate(server: ViteDevServer, file: string, signal: { readonly aborted: boolean } | undefined, code?: CodeOf): Promise<Record<string, any>> {
   if (evaluation.serial) evaluation.signal = signal ?? null
   if (code) evaluation.code.set(fileKey(code.file), code.code)
+  const g = server.environments.ssr.moduleGraph
   try {
+    // Missing imports have no dependency edge to invalidate when their file appears.
+    for (const m of g.idToModuleMap.values()) if (m.ssrError) g.invalidateModule(m)
     const mod = await server.ssrLoadModule(file, { fixStacktrace: true })
     if (signal?.aborted) throw new CancelledError()
     return mod
   } catch (e: any) {
     if (!signal?.aborted && e?.name !== 'CancelledError') throw e
     // Vite keeps a module's error until it is invalidated: a cancelled evaluation leaves none behind
-    const g = server.environments.ssr.moduleGraph
     for (const m of g.idToModuleMap.values()) if (m.ssrError?.name === 'CancelledError') g.invalidateModule(m)
     // a new epoch, as a compile starts one, so the modules evaluated here drop their parts when evaluated again
     endCompile(beginCompile())

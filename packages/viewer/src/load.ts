@@ -2,7 +2,7 @@
 import { inject, reactive, type InjectionKey } from 'vue'
 import type { LoadStatus } from '@pcbjs/core/protocol'
 import { initialLoad, step, type Boot, type Load, type LoadEvent } from './loading'
-import type { Transport } from '@pcbjs/ui'
+import type { onPainted as subscribePaint, Transport } from '@pcbjs/ui'
 
 export interface LoadView {
   load: Load
@@ -16,7 +16,7 @@ export const useLoad = () => inject(LOAD, null)
 export const RETRY_MS = 2000
 
 /** Follow the session: its status, the first drawn view, and its going away, after which the server is tried every RETRY_MS until the page reloads. */
-export function startLoad(t: Transport, boot: Boot | null): LoadView {
+export function startLoad(t: Transport, boot: Boot | null, onPainted: typeof subscribePaint): LoadView {
   const v = reactive<LoadView>({ load: initialLoad(boot?.status), boot })
   const on = (e: LoadEvent) => {
     v.load = step(v.load, e)
@@ -37,10 +37,10 @@ export function startLoad(t: Transport, boot: Boot | null): LoadView {
       )
     }, RETRY_MS)
   })
-  const root = document.documentElement
-  const drawn = () => {
-    if (root.dataset.ready) on({ kind: 'drawn' })
-  }
-  new MutationObserver(drawn).observe(root, { attributes: true, attributeFilter: ['data-ready'] })
+  // The layout is usable on its first painted frame. Full model and camera readiness is for screenshots.
+  const stop = onPainted(() => {
+    on({ kind: 'drawn' })
+    stop()
+  })
   return v
 }

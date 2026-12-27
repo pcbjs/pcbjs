@@ -26,6 +26,7 @@ import { variantSlug } from '@pcbjs/core/internal/variants'
 import { BoardIndex, boardFindings, boardLabel, findingLine } from '@pcbjs/export/internal/findings'
 import { boardIndex, regionHash, resolveRef, RefError, type Resolved } from '@pcbjs/core/ref'
 import type { InspectRequest } from './dev-reuse.js'
+import { modelBounds } from './models.js'
 import { inspectReferences } from './references.js'
 import { inspectSchematic } from './inspect-sch.js'
 import { padMask, padPaste } from '@pcbjs/export/internal/pads'
@@ -108,7 +109,8 @@ const scopes = new WeakMap<Board, Scope>()
 function scopeOf(b: Board, root: string): Scope {
   const s = scopes.get(b)
   if (s?.c.root === root) return s
-  const fresh = { c: recordCtx(b, boardFindings(b, root), root), ix: new BoardIndex(b, root) }
+  const c = recordCtx(b, boardFindings(b, root), root, modelBounds(root))
+  const fresh = { c, ix: new BoardIndex(b, root) }
   scopes.set(b, fresh)
   return fresh
 }

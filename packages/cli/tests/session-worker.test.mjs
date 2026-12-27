@@ -38,6 +38,44 @@ function example(name) {
 // the board without what differs between two equal compiles: the router's cache counts and the timings
 const plain = board => JSON.stringify({ ...board, routing: undefined, timings: undefined })
 
+test('creating a missing import recovers without touching its importer, including a full rebuild', { timeout: 30000 }, async () => {
+  const root = tmp('pcbjs-missing-import-')
+  linkPackages(root)
+  const configFile = join(root, 'pcb.config.ts'),
+    file = join(root, 'pcb.tsx'),
+    later = join(root, 'later.tsx')
+  writeFileSync(configFile, "import { defineConfig } from '@pcbjs/core'\nexport default defineConfig({ entries: ['pcb.tsx'] })\n")
+  writeFileSync(join(root, 'dimensions.ts'), "export { width } from './later'\n")
+  writeFileSync(
+    file,
+    `import PCB from '@pcbjs/core'
+import { width } from './dimensions'
+export default <PCB name="Recovered"><rect layer="Edge.Cuts" x={0} y={0} w={width} h={10}/></PCB>`,
+  )
+  const c = workerCompiler({ root, configFile, log() {} }),
+    entry = { file, rel: 'pcb.tsx' }
+  try {
+    await assert.rejects(c.compile(entry, { draft: false }), /Failed to load url .*later/)
+    writeFileSync(later, 'export const width = 10\n')
+    c.changed([later])
+    const [created] = await c.compile(entry, { draft: false })
+    assert.equal(created.board.bbox.w, 10)
+    rmSync(later)
+    c.changed([later])
+    await assert.rejects(c.compile(entry, { draft: false }), /Failed to load url .*later/)
+    writeFileSync(later, 'export const width = 20\n')
+    // Full rebuild also recovers when creation has not reached the watcher yet.
+    const [rebuilt] = await c.compile(entry, { draft: false, rebuild: 'all' })
+    assert.equal(rebuilt.board.bbox.w, 20)
+    writeFileSync(later, 'export const width = 30\n')
+    c.changed([later])
+    const [edited] = await c.compile(entry, { draft: false })
+    assert.equal(edited.board.bbox.w, 30)
+  } finally {
+    await c.close()
+  }
+})
+
 test('a cancel from an edit lands within one unit, and the next compile reuses nothing stale', { timeout: 180000 }, async () => {
   const root = example('eth-phy')
   const file = join(root, 'pcb.tsx')

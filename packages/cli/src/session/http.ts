@@ -42,7 +42,7 @@ export function httpRoutes(h: Hub): Connect.NextHandleFunction {
         return
       }
       const rt = await h.show(sc)
-      await rt?.compiledOnce()
+      await rt?.compiledOnce('listing')
       const body = rt ? h.payload(rt) : { boards: [], single: true, errors: { [sc.configFile.slice(sc.dir.length + 1)]: sc.error ?? 'not loaded' }, entries: {}, scope: sc.slug }
       return json(res, { ...body, workspace: h.workspaceInfo() })
     }

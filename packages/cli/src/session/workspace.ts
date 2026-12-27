@@ -16,7 +16,8 @@ import { scopeRoute, scopesInfo, workspaceOf, type ProjectSpec, type Scope, type
 export function devConfig(cfg: ResolvedConfig, state: DevState, ws: Workspace): InlineConfig {
   const of = (f: string) => scopeOf(ws.scopes, f)?.dir ?? null
   const served = { of, shared: (f: string) => of(f) ?? ws.recent?.dir ?? null, folders: ws.folders }
-  return configOf(cfg, state, 'dev', served, pcbjsPlugin(CLIENT_DIR, state, ws))
+  const config = configOf(cfg, state, 'dev', served, pcbjsPlugin(CLIENT_DIR, state, ws))
+  return { ...config, server: { ...config.server, watch: { ignored: ['**/.pcbjs/**'] } } }
 }
 
 export interface WorkspaceOptions extends DevOptions {

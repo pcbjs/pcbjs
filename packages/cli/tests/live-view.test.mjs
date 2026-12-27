@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { demanded, STAGES } from '@pcbjs/compile/internal/pipeline'
+import { facetHash } from '@pcbjs/core/site-facets'
 import { serveSession } from './fixtures/proc.mjs'
 import { viewerClient } from './fixtures/viewer.mjs'
 
@@ -139,6 +140,19 @@ test('a schematic view compiles no copper; successive edits settle on the latest
     const meta = v.got.findLast(e => e.event === 'pcbjs:facet' && e.facet === 'meta')
     assert.deepEqual(meta?.data.footprints.find(f => f.ref === 'Q1')?.at, [25, 10])
     await holdsCurrent(v, 'Blinky', ['meta', 'layers', 'findings'])
+    // A reload starts with the page's last whole board, then observes the same views again.
+    v.close()
+    const page = await fetch(`http://127.0.0.1:${s.port}/@id/__x00__virtual:pcbjs/board`)
+    assert.equal(page.status, 200)
+    await page.text()
+    const whole = v.got.findLast(e => e.event === 'pcbjs:boards').boards[0]
+    const held = Object.fromEntries(Object.entries(whole.facets).map(([name, data]) => [name, facetHash(data)]))
+    const reload = await viewerClient(s.port, { board: 'Blinky', held })
+    assert.equal(reload.got.find(e => e.event === 'session/state')?.pending, false, 'refresh does not launch a full build')
+    assert.equal(reload.got.findLast(e => e.event === 'pcbjs:status')?.run, final.run)
+    const replay = name => reload.got.find(e => e.event === 'pcbjs:facet' && e.facet === name)
+    assert.deepEqual(replay('meta')?.data.footprints.find(f => f.ref === 'Q1')?.at, [25, 10])
+    assert.equal(replay('findings')?.run, final.run, 'checks belong to the restored geometry')
     // A download requested before the watcher catches this write must build the current revision.
     writeFileSync(file, readFileSync(file, 'utf8').replace('rev="0.1.0"', 'rev="0.1.2"'))
     const zip = await fetch(`http://127.0.0.1:${s.port}/__pcbjs/Blinky/fab/latest.zip`)
@@ -146,7 +160,7 @@ test('a schematic view compiles no copper; successive edits settle on the latest
     assert.match(zip.headers.get('content-disposition'), /Blinky-fab-0\.1\.2\.zip/)
     assert.equal(zip.headers.get('content-type'), 'application/zip')
     assert.ok((await zip.arrayBuffer()).byteLength > 0)
-    v.close()
+    reload.close()
   } finally {
     await s.stop()
   }

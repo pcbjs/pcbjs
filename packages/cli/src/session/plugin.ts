@@ -137,9 +137,9 @@ export function pcbjsPlugin(clientDir: string, shared: DevState, ws: Workspace):
       if (id !== RESOLVED) return
       const sc = single()
       const rt = sc ? await hub.show(sc) : null
-      // the page mounts at once and fills facet by facet; the first compile starts here when nothing started it
-      void rt?.compiledOnce()
-      return virtualModule(rt?.state ?? { slots: [] }, hub.workspaceInfo(), hub.status(rt?.root ?? null), rt?.current()?.run ?? null)
+      const code = virtualModule(rt?.state ?? { slots: [] }, hub.workspaceInfo(), hub.status(rt?.root ?? null), rt?.current()?.run ?? null)
+      // Generated board geometry has no source lines to map. Avoid inlining a second copy of the entire project.
+      return { code, map: { mappings: '' } }
     },
     configureServer(s) {
       hub = sessionHub(s, ws, shared, clientDir)
@@ -177,8 +177,13 @@ export function pcbjsPlugin(clientDir: string, shared: DevState, ws: Workspace):
       shared.announce = hub.announce
       shared.show = hub.show
       shared.drop = hub.drop
-      s.middlewares.use(referenceMiddleware())
-      s.middlewares.use(modelMiddleware(() => hub.runtimes().map(rt => ({ root: rt.root, compiled: compiledOf<BoardOut>(rt.state) }))))
+      const modelProjects = () => hub.runtimes().map(rt => ({ root: rt.root, compiled: compiledOf<BoardOut>(rt.state) }))
+      s.middlewares.use(
+        referenceMiddleware(function* (hash) {
+          for (const rt of hub.runtimes()) yield* rt.referenceMeshes(hash)
+        }),
+      )
+      s.middlewares.use(modelMiddleware(modelProjects))
       s.middlewares.use(httpRoutes(hub))
       // an editor's pane loads the one view it shows: the page of any route with `?ide=1&view=` is pane.html, see viewer/src/pane.ts
       s.middlewares.use((req, _res, next) => {
