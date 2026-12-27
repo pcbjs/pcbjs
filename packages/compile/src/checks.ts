@@ -62,6 +62,13 @@ const drc = (rule: string, reads: readonly FacetName[], run: (b: Board, ctx: Che
 /** The board's connectivity, its ratsnest and unconnected count: a unit of the checks stage that writes them, made before the checks that read it. */
 export const connOf = (board: Board, ctx: StageContext): Connectivity => ctx.memo('connectivity', ctx.target ?? '', () => connectivity(board))
 
+const keepout = drc('keepout', [...ROUTED, 'drawings', 'models'], (b, ctx) => keepoutFindings(b, ctx.modelBox))
+
+export function checkReads(check: CheckDef, board: Board) {
+  if (check === keepout && !board.keepouts?.some(k => k.maxHeight !== undefined)) return ROUTED
+  return check.reads
+}
+
 /** The built-in checks in the order they report, ERC first. */
 export const CHECKS: readonly CheckDef[] = [
   erc('sourcing', ['meta', 'rules', 'parts'], sourcingErc),
@@ -82,7 +89,7 @@ export const CHECKS: readonly CheckDef[] = [
   drc('unconnected', COPPER, (b, ctx) => unconnectedChecks(b, ctx.conn())),
   drc('reference', [...COPPER, 'rest'], referenceDrc),
   drc('loops', ROUTED, loopFindings),
-  drc('keepout', [...ROUTED, 'drawings', 'models'], (b, ctx) => keepoutFindings(b, ctx.modelBox)),
+  keepout,
   drc('cutout', ['outline'], b => cutoutFindings(b.outline)),
   drc('current', [...ROUTED, 'jobs'], (b, ctx) => currentFindings(b, ctx.jobs)),
 ]

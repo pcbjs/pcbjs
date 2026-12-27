@@ -21,7 +21,7 @@ import { autoroute, planRoutes, routeLegs, type AutorouteOutcome, type RoutePlan
 import { ObstacleWorld } from './obstacles.js'
 import { connectivity } from './connectivity.js'
 import { resolveEdgeBand } from './drc.js'
-import { CHECKS, type CheckCtx, type CheckDef } from './checks.js'
+import { CHECKS, checkReads, type CheckCtx, type CheckDef } from './checks.js'
 import { silkRefs } from './silk-refs.js'
 import { teardrops } from './teardrop.js'
 import { matePoints, resolveReferences } from './reference.js'
@@ -146,7 +146,7 @@ export const STAGE_DEFS: readonly StageDef[] = [
     emits: ['findings'],
     slot: 'beforeChecks',
     writes: ['findings'],
-    units: (t, run) => [conn, ...CHECKS.map(c => checkUnit(run, c))],
+    units: (t, run) => [conn, ...CHECKS.map(c => checkUnit(run, c, t.board))],
     run: t => settle(t),
     checks: true,
   },
@@ -777,10 +777,10 @@ const connOf = (t: Target) => {
 }
 
 /** A built-in check as a unit of the checks stage, reporting what it finds. */
-function checkUnit(run: Run, c: CheckDef): UnitDef {
+function checkUnit(run: Run, c: CheckDef, board: Board): UnitDef {
   return {
     name: c.rule,
-    reads: c.reads,
+    reads: checkReads(c, board),
     writes: [],
     phase: c.kind ?? 'drc',
     run: (t, ctx) => {
