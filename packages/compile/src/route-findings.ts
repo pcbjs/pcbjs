@@ -1,5 +1,9 @@
 import type { Board, DrcMarker, Item, Keepout, Ring, RouteFailure, RouteRecord } from '@pcbjs/core/model'
-import { area, centroid, intersection, overlaps, polysToRings } from './geom.js'
+import { bodyHeight, type ModelBoxLoader } from './reference.js'
+import { bodyRing } from './drc-reference.js'
+import { bareHole } from './bare.js'
+import { padRing } from './path.js'
+import { applyRing, area, centroid, intersection, overlaps, placement, polysToRings } from './geom.js'
 import { copperLayers } from './layers.js'
 import { copperLayersOf, copperRings } from './copper.js'
 import { marker } from './messages.js'
@@ -94,12 +98,53 @@ export function routeFailedFindings(board: Board, failures: RouteFailure[], rout
   })
 }
 
-/** One keepout error per item whose copper of a forbidden kind enters a keepout on one of its layers. */
-export function keepoutFindings(board: Board): DrcMarker[] {
+function mechanicalFindings(board: Board, k: Keepout, out: DrcMarker[], load?: ModelBoxLoader): void {
+  for (const fp of board.footprints) {
+    const report = (layer: string, rings: Ring[], items: number[], a: string, limit?: number, height?: number) => {
+      out.push(
+        marker({
+          rule: 'keepout',
+          severity: limit !== undefined && height === undefined ? 'warning' : 'error',
+          layer,
+          items,
+          refs: [fp.ref],
+          src: fp.src,
+          args: { a, keepout: where(k.src) },
+          ...(limit !== undefined ? { required: { value: limit, unit: 'mm' } } : {}),
+          ...(height !== undefined ? { measured: { value: height, unit: 'mm' } } : {}),
+          at: centroid(rings),
+          witness: { layer, rings },
+        }),
+      )
+    }
+    const face = fp.side + '.Cu'
+    if (k.maxHeight !== undefined && k.layers.includes(face)) {
+      const rings = polysToRings(intersection([bodyRing(board, fp)], k.outline))
+      if (rings.length) {
+        const { height, from } = bodyHeight(board, fp, load)
+        if (from === 'default') report(face, rings, fp.pads, fp.ref, k.maxHeight)
+        else if (height > k.maxHeight) report(face, rings, fp.pads, fp.ref, k.maxHeight, height)
+      }
+    }
+    const exit = fp.side === 'F' ? 'B.Cu' : 'F.Cu'
+    if (!k.noThroughHoleLeads || !k.layers.includes(exit) || bareHole(board, fp)) continue
+    for (const id of fp.pads) {
+      const p = board.items[id - 1]
+      if (p.kind !== 'pad' || p.type !== 'tht' || !p.drill || p.castellated) continue
+      const hole = applyRing(placement(...p.at, p.rot, false), padRing('oval', ...p.drill))
+      const rings = polysToRings(intersection([hole], k.outline))
+      if (rings.length) report(exit, rings, [id], `through-hole lead ${fp.ref}/${p.num}`)
+    }
+  }
+}
+
+export function keepoutFindings(board: Board, load?: ModelBoxLoader): DrcMarker[] {
   const out: DrcMarker[] = []
   const cu = copperLayers(board.copper)
   const kinds = (k: Keepout, it: Item) => (it.kind === 'track' ? k.tracks : it.kind === 'via' ? k.vias : it.kind === 'zone' ? k.pours : false)
   for (const k of board.keepouts ?? []) {
+    if (k.maxHeight !== undefined || k.noThroughHoleLeads) mechanicalFindings(board, k, out, load)
+    if (!k.tracks && !k.vias && !k.pours) continue
     for (const it of board.items) {
       if (!kinds(k, it) || (it.net !== undefined && k.except?.includes(it.net))) continue
       for (const layer of copperLayersOf(it, cu)) {

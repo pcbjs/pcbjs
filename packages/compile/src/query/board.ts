@@ -1,5 +1,5 @@
 // The read-only board API of `script`, `repl`, `q` and `pcbjs test`: frozen views over one compiled board whose toJSON gives the records of records.ts.
-import type { Board as Model, Footprint, Item, Pt } from '@pcbjs/core/model'
+import type { Board as Model, Footprint, Item, Keepout, Pt } from '@pcbjs/core/model'
 import { resolveVia } from '@pcbjs/core/internal/rules'
 import type { Finding } from '@pcbjs/core/finding'
 import { boardIndex, resolveRef, RefError, spanLayers, type Resolved } from '@pcbjs/core/ref'
@@ -49,7 +49,11 @@ export type Route = Entity & Readonly<RouteRecord>
 /** kind `drc` or `erc`, as the finding's own */
 export type FindingView = Entity & Readonly<Finding>
 /** a keepout has no `id` */
-export type ItemView = Entity & Readonly<Omit<ItemRecord, 'type' | 'id'>> & { readonly type: Item['kind'] | 'keepout'; readonly id?: number }
+export type ItemView = Entity &
+  Readonly<Omit<ItemRecord, 'type' | 'id'> & Partial<Pick<Keepout, 'tracks' | 'vias' | 'pours' | 'except' | 'maxHeight' | 'noThroughHoleLeads'>>> & {
+    readonly type: Item['kind'] | 'keepout'
+    readonly id?: number
+  }
 export type Target = string | Entity | Point
 
 export interface Board {
@@ -85,6 +89,7 @@ export interface BoardInput {
   snapshot: string
   /** the project root, for source paths */
   root?: string
+  modelBox?: Ctx['modelBox']
 }
 
 /** What a view measures with: its items, or a point. */
@@ -103,7 +108,7 @@ const viaSpans = (layers: [string, string], layer: string) => layers.includes(la
 
 export function boardApi(input: BoardInput): Board {
   const { board: b, snapshot } = input
-  const ctx: Ctx = recordCtx(b, input.findings, input.root ?? '')
+  const ctx: Ctx = recordCtx(b, input.findings, input.root ?? '', input.modelBox)
   const geo = new WeakMap<object, () => Geo>()
   const cache = new Map<string, Entity>()
 
@@ -309,6 +314,11 @@ export function boardApi(input: BoardInput): Board {
               layers: k.layers,
               net: null,
               bbox: unionBox(k.outline.map(r => boxOf({ polys: [r], lines: [], points: [], r: 0 }))),
+              tracks: k.tracks,
+              vias: k.vias,
+              pours: k.pours,
+              maxHeight: k.maxHeight,
+              noThroughHoleLeads: k.noThroughHoleLeads,
               except: k.except ?? [],
               ...(k.ref ? { part: k.ref } : {}),
               source: sourceRange(k.src, ctx.root),

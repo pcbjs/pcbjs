@@ -1,7 +1,9 @@
 import type { Board, Item, Pad, Prim, Ring } from '@pcbjs/core/model'
 import { polysToRings } from '@pcbjs/compile/internal/geom'
 import { copperLayers } from '@pcbjs/compile/internal/layers'
-import { arcSweep, hasArc } from '@pcbjs/compile/internal/path'
+import { arcSweep, circleRing, hasArc } from '@pcbjs/compile/internal/path'
+import { isCastellatedPad } from '@pcbjs/compile/internal/copper'
+import { intersectRings } from './scene/merge.js'
 import { padMask, padPaste } from './pads.js'
 import { referenceMarkup } from './reference.js'
 
@@ -48,6 +50,11 @@ function padOn(p: Pad, layer: string, rules: Board['rules']): Ring[] | null {
   return p.layers.includes(layer) ? [p.poly] : null
 }
 
+function visiblePadOn(board: Board, pad: Pad, layer: string): Ring[] | null {
+  const rings = padOn(pad, layer, board.rules)
+  return rings && isCastellatedPad(pad, board.outline) ? intersectRings(rings, board.outline) : rings
+}
+
 /** The markup of one layer in currentColor, without a wrapping element; `doc` adds the pcb: attributes. */
 export function layerMarkup(board: Board, layer: string, doc = false): string {
   const out: string[] = []
@@ -58,8 +65,8 @@ export function layerMarkup(board: Board, layer: string, doc = false): string {
   for (const it of board.items) {
     switch (it.kind) {
       case 'pad': {
-        const r = padOn(it, layer, board.rules)
-        if (r) out.push(`<path${attrs(it)} data-pad="${esc(it.num)}" d="${ringPath(r)}"/>`)
+        const r = visiblePadOn(board, it, layer)
+        if (r?.length) out.push(`<path${attrs(it)} data-pad="${esc(it.num)}" d="${ringPath(r)}"/>`)
         break
       }
       case 'track':
@@ -113,7 +120,7 @@ export function filledRings(board: Board, layer: string): [number, Ring[]][] {
   for (const it of board.items) if (it.kind === 'zone' && it.layer === layer && it.fill.length) put(it.id, polysToRings(it.fill))
   for (const it of board.items) {
     if (it.kind === 'pad') {
-      const r = padOn(it, layer, board.rules)
+      const r = visiblePadOn(board, it, layer)
       if (r) put(it.id, r)
     } else if (it.kind === 'graphic' && it.layer === layer && it.fill) put(it.id, it.paths)
     else if (it.kind === 'text' && it.layer === layer && it.polys?.length) put(it.id, polysToRings(it.polys))
@@ -135,7 +142,9 @@ export function holesMarkup(board: Board): string {
     if (it.kind === 'via') out.push(`<circle data-id="${it.id}" data-kind="via" cx="${f(it.at[0])}" cy="${f(it.at[1])}" r="${f(it.drill / 2)}"/>`)
     else if (it.kind === 'pad' && it.drill) {
       const [w, h] = it.drill
-      if (w === h) out.push(`<circle data-id="${it.id}" data-kind="pad" cx="${f(it.at[0])}" cy="${f(it.at[1])}" r="${f(w / 2)}"/>`)
+      if (isCastellatedPad(it, board.outline))
+        out.push(`<path data-id="${it.id}" data-kind="pad" d="${ringPath(intersectRings([circleRing(it.at[0], it.at[1], w / 2)], board.outline))}"/>`)
+      else if (w === h) out.push(`<circle data-id="${it.id}" data-kind="pad" cx="${f(it.at[0])}" cy="${f(it.at[1])}" r="${f(w / 2)}"/>`)
       else
         out.push(
           `<rect data-id="${it.id}" data-kind="pad" x="${f(-w / 2)}" y="${f(-h / 2)}" width="${f(w)}" height="${f(h)}" rx="${f(Math.min(w, h) / 2)}" transform="translate(${f(it.at[0])} ${f(it.at[1])}) rotate(${f(-it.rot)})"/>`,

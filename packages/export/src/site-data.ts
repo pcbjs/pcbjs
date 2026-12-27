@@ -114,6 +114,8 @@ export function metaFacet(board: Board, opts: SiteOptions): FacetData['meta'] {
             tracks: k.tracks,
             vias: k.vias,
             pours: k.pours,
+            ...(k.maxHeight !== undefined ? { maxHeight: k.maxHeight } : {}),
+            ...(k.noThroughHoleLeads ? { noThroughHoleLeads: true } : {}),
             ...(k.ref ? { ref: k.ref } : {}),
             ...(k.src ? { src: { file: rel(k.src.file), line: k.src.line, col: k.src.col } } : {}),
           })),

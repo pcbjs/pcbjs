@@ -42,6 +42,7 @@ const TEMPLATES: Record<string, (m: MessageInput) => string> = {
   'track-width': m =>
     `track ${s(m, 'net')} is ${m.measured?.value} mm wide, minimum ${req(m)} mm${has(m, 'pad') ? ` (${provenanceText(m.provenance)}, joining ${s(m, 'pad')})` : ''}`,
   'edge-clearance': m => `${s(m, 'a')} is closer than ${req(m)} mm to the board edge on ${m.layer}${by(m)}`,
+  castellation: m => `${s(m, 'a')} needs a circular plated through-hole crossed by Edge.Cuts and copper lands on both faces`,
   outline: () => 'Edge.Cuts does not form a closed outline',
   courtyard: m => `courtyards of ${s(m, 'a')} and ${s(m, 'b')} overlap`,
   unconnected: m =>
@@ -98,7 +99,12 @@ const TEMPLATES: Record<string, (m: MessageInput) => string> = {
     has(m, 'text')
       ? s(m, 'text')
       : `cannot route ${s(m, 'leg')}net ${s(m, 'net')} from ${pt(m.args!.from)} on ${s(m, 'fromLayer')} to ${pt(m.args!.to)} on ${s(m, 'toLayer')}, layers ${list(m, 'layers').join(', ')}: ${s(m, 'reason')}${s(m, 'blocked')}${has(m, 'obstacles') && list(m, 'obstacles').length ? `; nearest obstacles: ${list(m, 'obstacles').join(', ')}` : ''}`,
-  keepout: m => `${s(m, 'a')} is inside the keepout${s(m, 'keepout')} on ${m.layer}`,
+  keepout: m => {
+    const place = `keepout${s(m, 'keepout')} on ${m.layer}`
+    if (!m.required) return `${s(m, 'a')} is inside the ${place}`
+    const height = m.measured ? `is ${meas(m)} mm tall` : 'has unknown height'
+    return `${s(m, 'a')} ${height}, limit ${req(m)} mm in the ${place}`
+  },
   'pour-in-keepout': m => {
     const ks = list(m, 'keepouts')
     return `${s(m, 'pour')} on ${m.layer} has no fill: the ${plural(ks.length, 'keepout', 'keepouts')} ${ks.join(', ')} ${plural(ks.length, 'forbids', 'forbid')} pours there`

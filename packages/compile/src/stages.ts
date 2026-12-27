@@ -784,7 +784,7 @@ function checkUnit(run: Run, c: CheckDef): UnitDef {
     writes: [],
     phase: c.kind ?? 'drc',
     run: (t, ctx) => {
-      const own: CheckCtx = { ...context(run, t, `checks:${c.rule}`), conn: () => connOf(t), jobs: t.flat.autoRoutes }
+      const own: CheckCtx = { ...context(run, t, `checks:${c.rule}`), conn: () => connOf(t), jobs: t.flat.autoRoutes, modelBox: ctx.opts.modelBox }
       ctx.report(...c.run(t.board, own))
     },
   }

@@ -6,7 +6,7 @@ import type { MeshMaterial, StepModel } from '@pcbjs/step'
 import { modelMaterial } from './model-glb.js'
 import { mul, stepMatrix, type Mat4 } from '@pcbjs/step/internal/place'
 import { Gltf, type Material, type Primitive } from './gltf.js'
-import { flatten, holeOf, runJob, slabJob, type GeoResult } from './scene/geometry.js'
+import { barrelGeometry, flatten, holeOf, runJob, slabJob, visibleRings, type GeoResult } from './scene/geometry.js'
 import { coveredOf, shapeOf } from '@pcbjs/core/site-shapes'
 import { bodyFace, bodyMatrix, copperIds, copperSlices, maskCuts, maskInfo, maskThickness, MASK_FLARE, sliceOf, type MaskInfo, type Slice } from './scene/stack.js'
 import { dielectrics, explodeGroup, offsets, stackOrder } from './scene/explode.js'
@@ -22,7 +22,9 @@ type Side = 'F' | 'B'
 export const EXPLODE_SEP = 4
 /** the face raster's resolution, px per mm, and its largest side */
 const PX_PER_MM = 20,
-  MAX_PX = 4096
+  MAX_PX = 4096,
+  // Two RGBA float mip chains plus decode scratch share the renderer's 512 MiB budget.
+  MAX_FACE_PIXELS = 10_000_000
 /** a part without a model, drawn as its body box */
 const BODY = '#2b2b2b'
 
@@ -178,18 +180,6 @@ function faceSvg(b: SiteData, side: Side, w: number, h: number): string {
   )
 }
 
-/** An open tube along a ring in board mm from z0 to z1, for a material drawn from both sides. */
-function tube(ring: Ring, z0: number, z1: number): Float32Array {
-  const n = ring.length,
-    pos = new Float32Array(n * 18)
-  for (let i = 0; i < n; i++) {
-    const [ax, ay] = ring[i],
-      [bx, by] = ring[(i + 1) % n]
-    pos.set([ax, -ay, z0, bx, -by, z0, bx, -by, z1, ax, -ay, z0, bx, -by, z1, ax, -ay, z1], i * 18)
-  }
-  return pos
-}
-
 const circle = (c: [number, number], r: number): Ring => Array.from({ length: 20 }, (_, i) => [c[0] + r * Math.cos((i * Math.PI) / 10), c[1] + r * Math.sin((i * Math.PI) / 10)])
 
 /** A box in the viewer frame, its faces wound outward: centre x, y, footprint rotation in degrees, size, from z0 to z1. */
@@ -237,7 +227,7 @@ export function boardGlb(b: SiteData, inputs: GlbInputs): Uint8Array {
     else roots.push(copper(g, b, name, slices.get(name)!, mats, at(name)))
   }
   roots.push(barrels(g, b, slices, mats, (at('B.Cu') + at('F.Cu')) / 2))
-  for (const r of b.references ?? []) roots.push(reference(g, r, inputs, at(explodeGroup(r.side) ?? '')))
+  for (const r of b.references ?? []) if (!r.part) roots.push(reference(g, r, inputs, at(explodeGroup(r.side) ?? '')))
   return g.glb(roots, { pcbjs: { board: b.name, rev: b.rev, ...(b.variant ? { target: b.variant.name } : {}), units: 'm', separation: EXPLODE_SEP } })
 }
 
@@ -274,7 +264,7 @@ function materials(g: Gltf, b: SiteData, inputs: GlbInputs): Mats {
     return m
   }
   const bb = b.bbox
-  const scale = Math.min(PX_PER_MM, MAX_PX / Math.max(bb.w, bb.h, 1e-3))
+  const scale = Math.min(PX_PER_MM, MAX_PX / Math.max(bb.w, bb.h, 1e-3), Math.sqrt(MAX_FACE_PIXELS / Math.max(bb.w * bb.h, 1e-6)))
   const w = Math.max(1, Math.round(bb.w * scale)),
     h = Math.max(1, Math.round(bb.h * scale))
   const [front, back] = (inputs.raster ?? rasterSync)([faceSvg(b, 'F', w, h), faceSvg(b, 'B', w, h)])
@@ -359,9 +349,10 @@ function copper(g: Gltf, b: SiteData, layer: string, s: Slice, mats: Mats, z: nu
     const key = it.net ?? ''
     let n = nets.get(key)
     if (!n) nets.set(key, (n = { ...(it.net ? { net: it.net } : {}), rings: [], drills: [] }))
-    const rings = shapeOf(b, it.id)
+    const shape = shapeOf(b, it.id)
+    const rings = visibleRings(b, it, shape)
     n.rings.push(...rings)
-    if (it.drill && rings[1]) n.drills.push(rings[1])
+    if (it.drill && shape[1]) n.drills.push(shape[1])
     const own = outerLid(runJob({ kind: 'unit', key: '', rings: flatten(rings) }), layer === 'B.Cu' ? s.z0 : s.z1, layer === 'B.Cu' ? -1 : 1)
     if (own.length) items.push({ uid: it.uid ?? `id:${it.id}`, kind: it.kind, ...(it.net ? { net: it.net } : {}), accessor: g.accessor(toGlb(own), 'VEC3', undefined, true) })
   }
@@ -385,14 +376,15 @@ function maskNode(g: Gltf, b: SiteData, side: Side, slices: Map<string, Slice>, 
   const nets = new Map<string, { rings: Ring[]; drills: Ring[] }>()
   for (const it of b.items ?? []) {
     if (!it.layers.includes(`${side}.Cu`)) continue
-    const part = coveredOf(b, it.id, side)
+    const covered = coveredOf(b, it.id, side)
+    const part = covered ? visibleRings(b, it, covered) : undefined
     if (part && !part.length) continue
-    const rings = shapeOf(b, it.id)
+    const shape = shapeOf(b, it.id)
     const key = it.net ?? `#${it.id}`
     let n = nets.get(key)
     if (!n) nets.set(key, (n = { rings: [], drills: [] }))
-    n.rings.push(...(part ?? rings))
-    if (it.drill && rings[1]) n.drills.push(rings[1])
+    n.rings.push(...(part ?? visibleRings(b, it, shape)))
+    if (it.drill && shape[1]) n.drills.push(shape[1])
   }
   for (const n of nets.values())
     soup.job(mats.get('mask:copper'), runJob({ kind: 'skin', key: '', rings: flatten(n.rings), t, flare: MASK_FLARE, merge: flatten(n.drills) }), side === 'F' ? cu.z1 : cu.z0)
@@ -420,7 +412,7 @@ function barrels(g: Gltf, b: SiteData, slices: Map<string, Slice>, mats: Mats, z
     if (!hole) continue
     const z0 = Math.min(...cu.map(l => slices.get(l)!.z0)),
       z1 = Math.max(...cu.map(l => slices.get(l)!.z1))
-    const t = tube(hole.slot ? hole.ring : circle(hole.c, it.drill! / 2), z0, z1)
+    const t = lift(barrelGeometry(hole.slot ? hole.ring : circle(hole.c, it.drill! / 2), it.castellated ? b.outline : []).position, z0, z1)
     soup.add(mats.get('barrel'), t)
   }
   const mesh = g.mesh('barrels', soup.prims())
@@ -439,6 +431,8 @@ function bodies(g: Gltf, b: SiteData, side: Side, slices: Map<string, Slice>, ma
     .filter(fp => fp.side === side)
     .map(fp => {
       const node = { name: `part:${fp.ref}`, extras: extras('part', 0, { ref: fp.ref }) }
+      const mounted = (b.references ?? []).filter(r => r.part === fp.ref && r.mesh)
+      if (mounted.length) return g.node({ ...node, children: mounted.map(r => reference(g, r, inputs, 0)) })
       const file = fp.step?.mesh ? inputs.mesh(fp.step.mesh) : null
       const made = !file && fp.mesh ? inputs.mesh(fp.mesh) : null
       const mesh = file ? meshOf(fp.step!.mesh!, file, mats.step) : made ? meshOf(fp.mesh!, made, mats.generated) : null
@@ -471,7 +465,7 @@ function reference(g: Gltf, r: SiteReference, inputs: GlbInputs, z: number): num
   for (const [i, m] of (model?.meshes ?? []).entries()) {
     if (!r.bodies && r.split !== undefined && i >= r.split) break
     if (!m.indices.length) continue
-    const color = m.color.map((c, k) => c + (tint[k] - c) * 0.5) as Rgb
+    const color = r.part ? m.color : (m.color.map((c, k) => c + (tint[k] - c) * 0.5) as Rgb)
     prims.push({
       positions: m.positions,
       normals: m.normals,

@@ -2,7 +2,7 @@
 import { basename, readText as readFile } from './host.js'
 import { atom, atoms, child, children, flag, head, isList, num, nums, parseSExpr, type SExpr, type SList } from './sexpr.js'
 import { arcPoints, circlePoints, fmt, nm, normAngle, rotate, same, svgArcTo, type Pt } from './geom.js'
-import { offset as offsetPolys, polysToRings, strokeOpen, union } from '@pcbjs/compile/internal/geom'
+import { area, offset as offsetPolys, polysToRings, strokeOpen, union } from '@pcbjs/compile/internal/geom'
 
 export type KPadKind = 'smd' | 'thru_hole' | 'np_thru_hole' | 'connect'
 export type KPadShape = 'circle' | 'rect' | 'oval' | 'roundrect' | 'trapezoid' | 'custom'
@@ -869,7 +869,11 @@ function customOutline(s: KPadShapeDef): Pt[] {
           [-w / 2, h / 2],
         ],
   ]
-  const grow = (ring: Pt[], width: number) => (width > 0 ? (polysToRings(offsetPolys([ring], width / 2)) as Pt[][]) : [ring])
+  // Filled primitives add copper even when wound opposite to the anchor.
+  const grow = (ring: Pt[], width: number) => {
+    if (area([ring]) < 0) ring.reverse()
+    return width > 0 ? polysToRings(offsetPolys([ring], width / 2)) : [ring]
+  }
   for (const g of s.primitives ?? []) {
     if (g.kind === 'poly' && g.pts) {
       const ring = polyRing(g.pts)
@@ -895,14 +899,7 @@ function customOutline(s: KPadShapeDef): Pt[] {
   }
   const polys = union(rings)
   if (!polys.length) return rings[0]
-  const area = (r: Pt[]) =>
-    Math.abs(
-      r.reduce((s_, p, i) => {
-        const q = r[(i + 1) % r.length]
-        return s_ + p[0] * q[1] - q[0] * p[1]
-      }, 0),
-    ) / 2
-  return polys.map(p => p.outer as Pt[]).sort((a, b) => area(b) - area(a))[0]
+  return polys.map(p => p.outer).sort((a, b) => Math.abs(area([b])) - Math.abs(area([a])))[0]
 }
 
 const COPPER = /^(F|B)\.Cu$|^In\d+\.Cu$|^\*\.Cu$|^F&B\.Cu$/
@@ -945,6 +942,7 @@ export function padSpecs(
   if (p.kind === 'np_thru_hole') props.type = 'npth'
   else if (p.kind === 'thru_hole') {
     if (!p.drill) props.type = 'tht'
+    if (!split && p.property === 'pad_prop_castellated') props.castellated = true
   }
   const all = cu.includes('*.Cu') || cu.includes('F&B.Cu')
   if (p.kind === 'smd' || p.kind === 'connect') {
@@ -1048,11 +1046,11 @@ export function zoneSpecs(zones: KZone[], copper: string[]): ElementSpec[] {
   const out: ElementSpec[] = []
   for (const z of zones) {
     if (!z.keepout || !(z.keepout.tracks || z.keepout.vias || z.keepout.pours)) continue
-    const layers = z.layers.flatMap(l => (l === '*.Cu' || l === 'F&B.Cu' ? copper : COPPER.test(l) ? [l] : []))
+    const layers = copper.filter(l => z.layers.includes('*.Cu') || z.layers.includes(l) || (z.layers.includes('F&B.Cu') && (l === 'F.Cu' || l === 'B.Cu')))
     if (!layers.length) continue
     for (const poly of z.polygons) {
       const props: Record<string, unknown> = { d: polyPath(poly) }
-      if (!(layers.length === copper.length && copper.every(c => layers.includes(c)))) props.layers = layers
+      if (layers.length !== copper.length) props.layers = layers
       if (!z.keepout.tracks) props.tracks = false
       if (!z.keepout.vias) props.vias = false
       if (!z.keepout.pours) props.pours = false

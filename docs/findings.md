@@ -50,7 +50,8 @@ import type { Finding } from '@pcbjs/core/finding'
 | `clearance` | error | two nets are closer than their clearance, see rules.md Overrides; names an override that set it |
 | `track-width` | error | a track is under `minTrackWidth` or a part's `trackWidth` |
 | `current-width` | error | a width of a route with `.current()` is under what IPC-2152 wants for its current and copper, routing.md |
-| `edge-clearance` | error | copper other than zones is within `edgeClearance` of the outline |
+| `edge-clearance` | error | copper other than zones and valid castellated pads is within `edgeClearance` of the outline |
+| `castellation` | error | a pad marked `castellated` needs a circular plated bore crossed by the profile and copper on both faces |
 | `via-drill` | error | a via drill is under `minViaDrill` |
 | `via-size` | error | a via diameter is under `minViaDiameter` |
 | `annular-ring` | error | a via ring is under `minAnnularRing`, or copper around any part of a plated hole or slot is under `minPadAnnularRing`, accounting for pad shape and rotation |
@@ -59,7 +60,7 @@ import type { Finding } from '@pcbjs/core/finding'
 | `hole-to-copper` | error | other or netless copper is within `holeClearance` of a hole edge |
 | `unconnected` | error | a net is split; one finding per missing connection, with both ends |
 | `route-failed` | error | a leg could not be routed, see autorouter.md |
-| `keepout` | error | a track, via or fill of a forbidden kind is inside a keepout |
+| `keepout` | error or warning | forbidden copper or a through-hole lead enters the area, or a body exceeds the height limit. Unknown body height gives a warning. |
 | `pour-in-keepout` | warning | a keepout that forbids pours leaves a pour with no fill; layout.md Keepouts |
 | `pair-gap` | error | a coupled section of a pair is more than 0.01 mm off its gap; pairs.md |
 | `pair-skew` | error | a pair's tracks differ by more than its skew tolerance, 0.1 mm by default, after tuning |

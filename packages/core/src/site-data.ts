@@ -165,6 +165,8 @@ export interface RouteInfo {
 
 /** A hard keepout as the site carries it; `src` is relative to the root. */
 export interface SiteKeepout {
+  maxHeight?: number
+  noThroughHoleLeads?: boolean
   layers: string[]
   outline: [number, number][][]
   tracks: boolean
@@ -286,6 +288,8 @@ export interface SiteItem {
   box?: [number, number, number, number]
   /** drill diameter (mm) */
   drill?: number
+  /** the plated drill is cut by the board profile */
+  castellated?: boolean
   /** track width (mm) */
   width?: number
   /** the `route:<n>` id of the route call that placed a track or via */

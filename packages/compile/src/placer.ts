@@ -232,7 +232,7 @@ function anneal(
   }
   const nets = netTable(board, movers, jobOf, solved, shapes)
   const groups = groupTable(board, movers, jobOf)
-  const keep = (board.keepouts ?? []).map(k => boxOf(k.outline.flat()))
+  const keep = (board.keepouts ?? []).filter(k => k.tracks || k.vias || k.pours).map(k => boxOf(k.outline.flat()))
   const edge = board.rules.edgeClearance
   const layout: PlaceLayout = {
     part: v => {

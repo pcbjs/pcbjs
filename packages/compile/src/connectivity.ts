@@ -1,8 +1,8 @@
 import type { Board, Item, Poly, Pt, Ratsnest, Zone } from '@pcbjs/core/model'
-import { area, bboxOverlap, centroid, offsetRings } from './geom.js'
+import { area, bboxOverlap, centroid } from './geom.js'
 import { copperLayers } from './layers.js'
 import { copperBox, copperLayersOf, copperRings, copperSet, sameNet } from './copper.js'
-import { distance, EdgeSet, Grid, overlap, overlapsNear } from './spatial.js'
+import { Grid, overlap, touching } from './spatial.js'
 import { maxClearance } from './netclass.js'
 import { pulse } from './cancel.js'
 
@@ -85,36 +85,8 @@ function anchor(it: Item): Pt {
   }
 }
 
-/** How close copper of one net must come to count as touching, mm. */
-const TOUCH = 0.001
-/** Clipper's TOUCH offset falls short of its arc by up to half its radius at a corner, so between these gaps its boolean decides as it always did, mm. */
-const TOUCH_SURE = 0.0002
-const SLACK = 0.0001
-
-/** Copper grown by TOUCH, per item and layer: a pour piece meets many same-net items it does not overlap. */
-const grown = new WeakMap<Item, Map<string, EdgeSet>>()
-function grownBy(it: Item, layer: string): EdgeSet {
-  let m = grown.get(it)
-  if (!m) grown.set(it, (m = new Map()))
-  let g = m.get(layer)
-  if (!g) m.set(layer, (g = new EdgeSet(offsetRings(copperRings(it, layer), TOUCH))))
-  return g
-}
-
-/** Whether two items of one net are joined on a layer: their copper overlaps or touches edge to edge, within TOUCH. */
 export function joined(a: Item, b: Item, layer: string): boolean {
-  const ca = copperSet(a, layer),
-    cb = copperSet(b, layer)
-  const d = distance(ca, cb, TOUCH + SLACK, TOUCH_SURE)
-  if (d < TOUCH_SURE) return true
-  if (d >= TOUCH + SLACK) return false
-  return overlapsNear(ca, cb) || touches(a, b, layer)
-}
-
-/** Clipper's touch: the one with fewer vertices grown by TOUCH overlaps the other. */
-function touches(a: Item, b: Item, layer: string): boolean {
-  const [s, t] = copperSet(a, layer).size <= copperSet(b, layer).size ? [a, b] : [b, a]
-  return overlapsNear(grownBy(s, layer), copperSet(t, layer))
+  return touching(copperSet(a, layer), copperSet(b, layer))
 }
 
 const tested = new WeakMap<Zone, Map<Item, boolean>[]>()

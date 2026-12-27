@@ -4,7 +4,8 @@ import type { Finding } from '@pcbjs/core/finding'
 import type { Src } from '@pcbjs/core/internal/types'
 import { MODEL_LABEL, modelSource } from '@pcbjs/core/internal/model-source'
 import { padRef, regionHash } from '@pcbjs/core/ref'
-import { bareHole } from '../bare.js'
+import type { HeightSource } from '@pcbjs/core/internal/reference'
+import { bodyHeight, type ModelBoxLoader } from '../reference.js'
 import { polysArea } from '../geom.js'
 import { polylineLength, routeLength } from '../length.js'
 import { classNameOf } from '../netclass.js'
@@ -52,6 +53,8 @@ export interface PartRecord {
   side: 'F' | 'B'
   /** `file`, `generated`, `no model` or `no body` */
   model: string
+  height: number
+  heightFrom: HeightSource
   bbox: Box | null
   courtyard?: Box
   findings: string[]
@@ -223,6 +226,7 @@ export function sourceRange(s: Src | undefined, root: string): SourceRange | nul
 
 /** What the record builders read once per board. */
 export interface Ctx {
+  modelBox?: ModelBoxLoader
   b: Model
   root: string
   findings: Finding[]
@@ -234,12 +238,13 @@ export interface Ctx {
   groupTops(): Map<string, number>
 }
 
-export function recordCtx(b: Model, findings: Finding[], root = ''): Ctx {
+export function recordCtx(b: Model, findings: Finding[], root = '', modelBox?: ModelBoxLoader): Ctx {
   let copper: Map<string, RouteCopper> | null = null
   let tops: Map<string, number> | null = null
   const c: Ctx = {
     b,
     root,
+    modelBox,
     findings,
     byId: new Map(b.items.map(it => [it.id, it])),
     fps: new Map(b.footprints.map(f => [f.ref, f])),
@@ -311,6 +316,7 @@ const COURTYARD = new Set(['F.CrtYd', 'B.CrtYd'])
 
 export function partRecord(c: Ctx, fp: Footprint, path = partPath(c, fp)): PartRecord {
   const pads = padsOf(c, fp)
+  const { height, from: heightFrom } = bodyHeight(c.b, fp, c.modelBox)
   const own = c.b.items.filter(it => it.ref === fp.ref && it.kind !== 'text' && it.kind !== 'pad')
   const yard = unionBox(own.filter(it => COURTYARD.has(it.layer)).map(it => boxOf(itemShape(it))))
   return {
@@ -322,7 +328,9 @@ export function partRecord(c: Ctx, fp: Footprint, path = partPath(c, fp)): PartR
     at: pt4(fp.at),
     rot: r4(fp.rot),
     side: fp.side,
-    model: MODEL_LABEL[modelSource(fp.model, fp.height ?? (bareHole(c.b, fp) ? 0 : 1))],
+    height,
+    heightFrom,
+    model: MODEL_LABEL[modelSource(fp.model, height)],
     bbox: box4(unionBox([...pads, ...own].map(it => boxOf(itemShape(it))))),
     ...(yard ? { courtyard: box4(yard)! } : {}),
     findings: findingsOfPart(c, fp.ref),

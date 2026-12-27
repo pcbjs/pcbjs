@@ -1,7 +1,7 @@
 import type { Board, DrcMarker, Graphic, Item, Pad, Pt, Ring, Text, Via, Zone } from '@pcbjs/core/model'
 import { area, bbox, centroid, contactPoint, difference, intersection, offset, overlaps, polysToRings, strokeClosed, strokeOpen } from './geom.js'
 import { copperLayers } from './layers.js'
-import { copperBox, copperLayersOf, copperRings, copperSet, grownSet, sameNet } from './copper.js'
+import { copperBox, copperLayersOf, copperRings, copperSet, grownSet, isCastellatedPad, sameNet } from './copper.js'
 import { joined, netTied, type Connectivity } from './connectivity.js'
 import { contactNear, distance, EdgeSet, gap, Grid, inRings, overlapsNear, ringEdges, ringsGap, segDist } from './spatial.js'
 import { hasPadOverrides, itemClearance, CLASS_DEFAULTS, maxClearance, maxHoleClearance, ownHoleClearance, ownProvenance, pairProvenance, rulesLevel } from './netclass.js'
@@ -109,11 +109,27 @@ export function trackWidthChecks(board: Board): DrcMarker[] {
   return out
 }
 
-/** `edge-clearance` for copper too near the outline, `outline` for a board without one. */
+/** Copper clearance to the profile, including checks for intentional cuts through plated pads. */
 export function edgeChecks(board: Board): DrcMarker[] {
   const out: DrcMarker[] = []
   const cu = copperLayers(board.copper)
   const r = board.rules
+  const castellations = new Set<Item>()
+  for (const it of board.items) {
+    if (it.kind !== 'pad' || !it.castellated) continue
+    if (isCastellatedPad(it, board.outline)) castellations.add(it)
+    else
+      out.push(
+        marker({
+          severity: 'error',
+          rule: 'castellation',
+          args: { a: padLabel(it) },
+          at: it.at,
+          layer: 'Edge.Cuts',
+          items: [it.id],
+        }),
+      )
+  }
   if (board.outline.length) {
     const insets = new Map<number, Ring[]>()
     const innerOf = (c: number) => {
@@ -124,7 +140,7 @@ export function edgeChecks(board: Board): DrcMarker[] {
     for (const layer of cu)
       for (const it of board.items) {
         pulse()
-        if (it.kind === 'zone' || !copperLayersOf(it, cu).includes(layer)) continue
+        if (it.kind === 'zone' || castellations.has(it) || !copperLayersOf(it, cu).includes(layer)) continue
         const rings = copperRings(it, layer)
         if (!rings.length) continue
         const c = it.kind === 'pad' && it.edgeClearance !== undefined ? it.edgeClearance : r.edgeClearance

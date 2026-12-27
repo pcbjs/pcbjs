@@ -9,10 +9,60 @@ import { fillZones } from '@pcbjs/compile/internal/zones'
 import { area, intersection, polysToRings } from '@pcbjs/compile/internal/geom'
 import { circleRing } from '@pcbjs/compile/internal/path'
 import { buildFab, checkFab, gerberLayer, readGerber, modelCopper } from '../dist/index.js'
+import { filledRings } from '../dist/svg.js'
 import { fp, N, unfrozen } from './parts.mjs'
 
 const DATE = '2026-01-01T00:00:00.000Z'
 const mismatches = b => b.drc.filter(d => d.rule === 'fab-mismatch')
+
+test('castellations keep full drill, copper and mask artwork through the profile', () => {
+  resetDefaults()
+  const make = (props = {}, extra = null) =>
+    compileBoard(
+      h(
+        PCB,
+        { name: 'Castellations' },
+        h('path', { layer: 'Edge.Cuts', d: rect(20, 20) }),
+        h('pad', { num: 1, at: '5 0', size: [1.4, 2.6], shape: 'oval', drill: 0.8, castellated: true, ...props }),
+        extra,
+      ),
+    )
+  const b = make()
+  const fab = buildFab(b, DATE, { check: true })
+  assert.deepEqual(b.drc, [])
+  assert.match(fab.readme, /Castellated holes: 1.*castellated-hole process/)
+  assert.equal(JSON.parse(fab.files['manifest.json']).castellatedHoles, 1)
+  assert.match(fab.files['Castellations-PTH.drl'], /^T1C0\.800\n[\s\S]*^X5\.000Y0\.000$/m)
+  for (const layer of ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask']) {
+    const points = readGerber(gerberLayer(b, layer, DATE).text).polys.flatMap(p => p.outer)
+    assert.ok(points.some(([, y]) => y < -1) && points.some(([, y]) => y > 1), layer)
+    const finished = filledRings(b, layer).flatMap(([, rings]) => rings.flat())
+    assert.ok(finished.length && finished.every(([, y]) => y >= 0), `${layer} preview ends at the profile`)
+  }
+  const profile = readGerber(gerberLayer(b, 'Edge.Cuts', DATE).text).paths
+  assert.ok(profile.some(p => p.some(([x, y], i) => y === 0 && p[i + 1]?.[1] === 0 && Math.min(x, p[i + 1][0]) < 5 && Math.max(x, p[i + 1][0]) > 5)))
+
+  const ordinary = make({ castellated: false })
+  assert.equal(ordinary.drc.filter(d => d.rule === 'edge-clearance').length, 2)
+  const offsetCut = make({ at: '5 0.2' })
+  assert.deepEqual(offsetCut.drc, [])
+  for (const props of [{ at: '5 0.4' }, { at: '5 3' }, { at: '5 -3' }, { type: 'npth' }]) {
+    const invalid = make(props)
+    assert.equal(invalid.drc.filter(d => d.rule === 'castellation').length, 1)
+  }
+  // Even if another item's outside copper is entirely covered by the pad artwork, it still violates the profile.
+  const crossing = make({}, h('path', { layer: 'F.Cu', d: 'M 5 -0.8 V 0.8', width: 0.2 }))
+  assert.deepEqual(
+    crossing.drc.filter(d => d.rule === 'edge-clearance').map(d => d.layer),
+    ['F.Cu'],
+  )
+  buildFab(crossing, DATE, { check: true })
+  assert.deepEqual(
+    mismatches(crossing).map(d => d.layer),
+    ['F.Cu'],
+  )
+  assert.match(mismatches(crossing)[0].message, /outside the board outline/)
+})
 
 test('required files: every copper layer and the profile must be present, even when copper is empty', () => {
   resetDefaults()

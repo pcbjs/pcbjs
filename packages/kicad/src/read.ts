@@ -1,8 +1,7 @@
-import { h } from '@pcbjs/core/jsx-runtime'
 import type { FootprintMeta } from '@pcbjs/core/internal/footprint'
-import type { FootprintProps, ModelSpec, PcbNode } from '@pcbjs/core/internal/types'
-import { footprintSpecs, padPins, readKicadMod, type ElementSpec, type KFootprint } from './footprint.js'
-import { libraryOf, loadFootprint, modelSpec, prefixOf, renamePins, specNodes, type KicadPinNames } from './library.js'
+import type { FootprintProps, PcbNode } from '@pcbjs/core/internal/types'
+import { readKicadMod, type ElementSpec, type KFootprint } from './footprint.js'
+import { footprintDefinition, loadFootprint, type KicadFootprintOptions, type KicadPinNames } from './library.js'
 
 /** A footprint read from KiCad: `defineFootprint(def.render, def.meta)` makes the factory. */
 export interface FootprintDefinition {
@@ -18,23 +17,7 @@ export interface FootprintDefinition {
 }
 
 /** Read a `.kicad_mod`, its text or a path, version 20240108 or newer and most older ones, into a footprint definition. */
-export function readFootprint(source: string, o: { pinNames?: KicadPinNames; prefix?: string; model?: ModelSpec } = {}): FootprintDefinition {
+export function readFootprint(source: string, o: KicadFootprintOptions & { pinNames?: KicadPinNames } = {}): FootprintDefinition {
   const fp = source.trimStart().startsWith('(') ? readKicadMod(source) : loadFootprint(source)
-  const id = `${fp.lib ?? libraryOf(fp.file ?? '') ?? 'kicad'}:${fp.name}`
-  const { names, pins, nc } = renamePins(fp.name, padPins(fp), o.pinNames)
-  const elements = footprintSpecs(fp)
-  const kids = specNodes(elements, names)
-  const model = o.model ?? modelSpec(fp)
-  const props: Record<string, unknown> = { id, value: fp.name }
-  if (model) props.model = model
-  if (!fp.attrs.bom) props.bom = false
-  if (!fp.attrs.pos) props.pos = false
-  if (fp.descr) props.description = fp.descr
-  if (fp.netTie) props.netTie = fp.netTie
-  const render = (p: FootprintProps): PcbNode => {
-    const { children: more, ...rest } = p
-    return h('footprint', { ...props, ...rest }, ...kids, more)
-  }
-  Object.defineProperty(render, 'name', { value: fp.name })
-  return { render, meta: { pins, nc, prefix: o.prefix ?? prefixOf(fp.lib, fp.name) }, props, elements, kicad: fp }
+  return footprintDefinition(fp, o, o.pinNames)
 }

@@ -5,7 +5,7 @@ import { itemRev } from '@pcbjs/core/ref'
 import { bbox, bboxOverlap, clipRings, offsetRings, pointInRing, polysToRings, strokeClosed, strokeOpen, union } from '@pcbjs/compile/internal/geom'
 import { circleRing } from '@pcbjs/compile/internal/path'
 import { copperLayers } from '@pcbjs/compile/internal/layers'
-import { copperLayersOf, copperRings } from '@pcbjs/compile/internal/copper'
+import { copperLayersOf, copperRings, isCastellatedPad } from '@pcbjs/compile/internal/copper'
 import { Grid, type Box } from '@pcbjs/compile/internal/spatial'
 
 // 1 µm, far below anything a fab makes
@@ -507,6 +507,7 @@ export function siteItems(board: Board): ShapedItem[] {
         ...(it.net ? { net: it.net } : {}),
         ...(it.ref ? { ref: it.ref } : {}),
         ...(it.kind === 'pad' ? { pad: it.num } : {}),
+        ...(isCastellatedPad(it, board.outline) ? { castellated: true } : {}),
         ...(rings.length ? { box: boxOf(rings) } : {}),
         ...(drill !== undefined ? { drill } : {}),
       },

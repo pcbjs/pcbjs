@@ -55,6 +55,12 @@ Every dated file and zip entry gets that date, so two builds of one tree are byt
 
 Manufacturing export entry points reject nonfinite board geometry and nonpositive pad or drill axes before writing files. Coordinates must fit the Gerber FSLAX46Y46 format, four integer and six fractional digits in mm; serialized derived coordinates are checked too. Excellon values must retain safe integer precision at 0.001 mm, and finite rotations are reduced before slot endpoint calculation.
 
+## Castellated holes
+
+A valid `castellated` through-hole pad keeps its full circular hit in the plated drill file, a continuous profile through the bore, and the full copper lands and mask openings on both faces. The Gerber self check accepts the intentional pad overhang and checks nearby copper against the profile as usual.
+
+`README-fab.txt` and `manifest.json` give the number of castellated holes on this board. Enable the fabricator's castellated-hole process when ordering. For JLCPCB, choose **Castellated Holes → Yes** and check its design requirements. [JLCPCB fabrication instructions](https://jlcpcb.com/help/article/what-is-castellated-holes)
+
 ## Gerber self check
 
 `pcbjs build` and `pcbjs check --fab` read the copper Gerbers and outline back; each difference is a DRC error `fab-mismatch`, else README-fab says `Gerber self check: passed`. `pcbjs check` without `--fab` and `pcbjs dev` skip it.
@@ -62,7 +68,7 @@ Manufacturing export entry points reject nonfinite board geometry and nonpositiv
 - each copper layer against the board's pads, tracks, vias, fills, graphics and text: symmetric difference above 0.01 mm², after dropping slivers under 12 µm from arc chords;
 - every copper layer and the outline must have a Gerber file; an unused copper layer is an empty Gerber, not an omitted file, and the outline must contain closed contours without residual open toolpaths;
 - format and unit headers, M02 termination, closed regions and selected apertures for strokes and flashes; a valid empty copper file retains its headers and footer;
-- copper outside the `Edge.Cuts` outline or inside a cutout;
+- copper outside the `Edge.Cuts` outline or inside a cutout, except the intentional overhang of designated castellated pads;
 - the outline against the board's;
 - pads joined through copper and plated holes stay joined, pads of two nets apart.
 

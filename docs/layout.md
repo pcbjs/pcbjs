@@ -19,7 +19,7 @@ Lengths are mm numbers or strings with a unit. Every `net` prop takes a `Net`; p
 | --- | --- | --- | --- |
 | `<g>` | | `name`, `at` = "0 0 0", `side` | transforms its children; `side="B"` mirrors to the back; `name` makes it a level of hierarchy, schematic.md Placing |
 | `<footprint>` | `ref` | `value` = "", `id` = "", `at`, `side`, `bom` = true, `pos` = true, `dnp` = false, `description`, `height` = 1, `model`, `netTie`, `rules`, `thermal`, `ref:at` | the footprint a part's factory draws, never placed on its own; `dnp`: out of BOM and placement, still in DRC |
-| `<pad>` | `num`, `size` | `name` = num, `at`, `shape`, `drill`, `type`, `layers`, `roundness` = 0.25, `points`, `nc`, `maskExpansion`, `mask`, `paste` = true for smd, `pasteShrink`, `pasteRatio`, `thermal` | see Pads |
+| `<pad>` | `num`, `size` | `name` = num, `at`, `shape`, `drill`, `type`, `castellated`, `layers`, `roundness` = 0.25, `points`, `nc`, `maskExpansion`, `mask`, `paste` = true for smd, `pasteShrink`, `pasteRatio`, `thermal` | see Pads |
 | `<path>` | `layer`, `d` | `width`, `fill` = false, `net` | on copper it is copper |
 | `<line>` | `layer`, `x1`, `y1`, `x2`, `y2` | `width` | |
 | `<circle>` | `layer`, `r` | `cx` = 0, `cy` = 0, `width`, `fill` = false | |
@@ -36,6 +36,7 @@ Lengths are mm numbers or strings with a unit. Every `net` prop takes a `Net`; p
 | `size` | diameter or `[w, h]` | |
 | `drill` | diameter, or `[w, h]` for a slot | |
 | `type` | `smd`, `tht`, `npth` | `tht` with a drill, else `smd` |
+| `castellated` | plated circular hole intentionally cut by the board profile | false |
 | `shape` | `circle`, `rect`, `roundrect`, `oval`, `custom` | `roundrect` for smd, else `circle` |
 | `points` | `custom` polygon, `[x, y]` in the pad frame before rotation; `size` is its box | |
 | `layers` | copper layers | `["F.Cu"]` smd, all copper tht, none npth |
@@ -51,6 +52,14 @@ Lengths are mm numbers or strings with a unit. Every `net` prop takes a `Net`; p
 - The exporters draw `pasteRings` and `maskRings`; an npth pad opens the mask on both sides, as KiCad does.
 - `netTie` on `<footprint>` is KiCad's `net_tie_pad_groups`: `[['1', '2'], ['3', '4']]` lets pads of a group touch with no `short`; each keeps its net.
 
+For a castellated half-hole, place the bore center on the routed `Edge.Cuts` profile.
+
+```tsx
+<pad num={1} at="5 0" type="tht" shape="oval" size={[1.4, 2.6]} drill={0.8} castellated />
+```
+
+The profile must cross the circular plated bore, and the pad must have copper on both faces. Off-center crossings also pass. A tangent or a bore wholly on either side produces a `castellation` error. The pad may cross the board edge without an `edge-clearance` finding. Normal clearances still apply to other pads and tracks. See [fabrication for castellated holes](fab-set.md#castellated-holes).
+
 ## Helpers
 
 Copper other than parts and routes comes from four helpers of `@pcbjs/core`, each a node to place:
@@ -58,7 +67,7 @@ Copper other than parts and routes comes from four helpers of `@pcbjs/core`, eac
 ```text
 pour(net | null, layer, area, { clearance?, priority?, minWidth?, connect?, islands? }?)
 via(net | pin | null, at, { drill?, size?, layers? }?)        // no sizes: the default via, rules.md
-keepout(area, { layers?, tracks?, vias?, pours?, except? }?)
+keepout(area, { layers?, tracks?, vias?, pours?, except?, maxHeight?, noThroughHoleLeads? }?)
 stitch(net, { pitch?, layers?, padClearance?, via?, avoid?, area?, grid?, origin? }?)
 ```
 
@@ -105,13 +114,17 @@ slot(x1, y1, x2, y2, w)               // round ends, centre line between the poi
 
 ```tsx
 {keepout(rect(4, 3, 10, 5), { layers: ['B.Cu'], except: [OSC_IN, OSC_OUT] })}
+{keepout(rect(8, 6, 20, 10), { layers: ['B.Cu'], maxHeight: '2mm', noThroughHoleLeads: true })}
 ```
 
 - `area` is a path; each closed subpath is an area. No closed area, or a non-copper layer, is a compile error.
 - `layers`: a list of copper layers, left out for every one.
-- `tracks`, `vias`, `pours`: true forbids that kind, each default true.
-- `except`: nets or net names let in, in DRC, pour clearing and the router.
-- The router keeps forbidden copper out and pours are cut; a pour left empty is the warning `pour-in-keepout`, forbidden copper inside the error `keepout`. Pads are never flagged.
+- `maxHeight` limits component height on the selected faces. DRC checks the oriented Fab bounding box or, without Fab graphics, the pad bounds. A missing height gives a warning. Set the footprint's `height` to the fitted height for enclosure checks.
+- `noThroughHoleLeads: true` checks drilled lead exits on the opposite face from the component. On `B.Cu` it flags front-mounted leads. Vias, mechanical holes and castellations are excluded.
+- Mechanical limits use `F.Cu` and `B.Cu`. Omit `layers` for both. These limits are checked after placement.
+- `tracks`, `vias` and `pours` forbid each kind of copper when true. They default to false with a mechanical limit and true otherwise.
+- `except` allows the listed nets through copper restrictions.
+- The router keeps forbidden copper out and pours are cut; a pour left empty is the warning `pour-in-keepout`, forbidden copper inside the error `keepout`. Copper restrictions ignore pads.
 - A keepout in a footprint moves with it; `ESP32C3Mini1` has one under its antenna.
 - The router's `avoid` is only a cost it crosses when it must, autorouter.md.
 

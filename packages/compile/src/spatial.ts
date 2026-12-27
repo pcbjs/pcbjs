@@ -369,21 +369,18 @@ export class EdgeSet {
   }
 }
 
-/** How segments pq and uv meet: 2 when they cross at a point inside both, 1 when they only touch or run along each other, 0 when apart. */
-function meet(px: number, py: number, qx: number, qy: number, ux: number, uy: number, vx: number, vy: number): number {
+function meet(px: number, py: number, qx: number, qy: number, ux: number, uy: number, vx: number, vy: number): boolean {
   const d1 = orient(ux, uy, vx, vy, px, py),
     d2 = orient(ux, uy, vx, vy, qx, qy),
     d3 = orient(px, py, qx, qy, ux, uy),
     d4 = orient(px, py, qx, qy, vx, vy)
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 2
-  if (
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true
+  return (
     (d1 === 0 && onSeg(ux, uy, vx, vy, px, py)) ||
     (d2 === 0 && onSeg(ux, uy, vx, vy, qx, qy)) ||
     (d3 === 0 && onSeg(px, py, qx, qy, ux, uy)) ||
     (d4 === 0 && onSeg(px, py, qx, qy, vx, vy))
   )
-    return 1
-  return 0
 }
 /** Whether x, y, on the line through a and b, lies between them. */
 const onSeg = (ax: number, ay: number, bx: number, by: number, x: number, y: number) =>
@@ -400,9 +397,9 @@ function pairs(a: EdgeSet, b: EdgeSet, pad: () => number, fn: (s: EdgeSet, k: nu
   })
 }
 
-/** The most two sets' edges do: 2 when two cross, 1 when some only touch, 0 when none meet. */
-function contact(a: EdgeSet, b: EdgeSet): number {
-  let found = 0
+/** Edge contact and containment connect copper. A positive gap never does. */
+export function touching(a: EdgeSet, b: EdgeSet): boolean {
+  let found = false
   pairs(
     a,
     b,
@@ -410,11 +407,11 @@ function contact(a: EdgeSet, b: EdgeSet): number {
     (s, k, t, m) => {
       const j = s.next[k],
         n = t.next[m]
-      found = Math.max(found, meet(s.xs[k], s.ys[k], s.xs[j], s.ys[j], t.xs[m], t.ys[m], t.xs[n], t.ys[n]))
-      return found === 2
+      found = meet(s.xs[k], s.ys[k], s.xs[j], s.ys[j], t.xs[m], t.ys[m], t.xs[n], t.ys[n])
+      return found
     },
   )
-  return found
+  return found || holds(a, b) || holds(b, a)
 }
 
 /** Whether a ring of `t` near `s` has its first vertex inside `s`: when no edges meet, the one way a set holds part of the other. */
@@ -432,7 +429,7 @@ function holds(s: EdgeSet, t: EdgeSet): boolean {
 /** overlaps() of two sets: with no edges meeting and no vertex held they share no area, else Clipper's boolean on their nearby rings decides with its 1e-9 mm² rule. */
 export function overlap(a: EdgeSet, b: EdgeSet): boolean {
   if (!(a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)) return false
-  if (!contact(a, b) && !holds(a, b) && !holds(b, a)) return false
+  if (!touching(a, b)) return false
   return overlaps(a.near(b.box), b.near(a.box))
 }
 

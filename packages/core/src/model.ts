@@ -75,6 +75,7 @@ export interface Pad extends ItemBase {
   size: [number, number]
   drill: [number, number] | null
   type: PadType
+  castellated?: boolean
   layers: string[]
   poly: Ring
   maskExpansion?: number
@@ -234,6 +235,8 @@ export interface AutoPlaced {
 }
 
 export interface Keepout {
+  maxHeight?: number
+  noThroughHoleLeads?: boolean
   layers: string[]
   outline: Ring[]
   tracks: boolean

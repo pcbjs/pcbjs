@@ -513,7 +513,7 @@ function geometry(it: Item): unknown {
     case 'via':
       return [pts([it.at]), nm(it.drill), nm(it.size)]
     case 'pad':
-      return [it.num, pts(it.poly)]
+      return it.castellated ? [it.num, pts(it.poly), it.castellated] : [it.num, pts(it.poly)]
     case 'zone':
       return [it.outline.map(pts), it.priority]
     case 'graphic':

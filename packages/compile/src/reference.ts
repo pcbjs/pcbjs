@@ -31,7 +31,7 @@ export function modelTop(fp: Footprint, load?: ModelBoxLoader): number | null {
 /** A part's body height for the reference checks: its `height`, else its model's top, else 0 for a bare hole and 1 mm otherwise. */
 export function bodyHeight(board: Board, fp: Footprint, load?: ModelBoxLoader): { height: number; from: HeightSource } {
   if (fp.height !== undefined) return { height: fp.height, from: 'height' }
-  const top = modelTop(fp, load)
+  const top = fp.model && 'height' in fp.model && typeof fp.model.height === 'number' ? fp.model.height : modelTop(fp, load)
   if (top !== null) return { height: top, from: 'model' }
   return bareHole(board, fp) ? { height: 0, from: 'bare' } : { height: 1, from: 'default' }
 }
@@ -278,7 +278,9 @@ function resolveOne(j: ReferenceJob, board: Board, partRefs: Map<PartState, stri
   }
   const show = p.show ?? {}
   if (typeof show !== 'object') fail('show must be { outline, bodies, opacity, color }')
-  const opacity = show.opacity ?? 0.5
+  if (show.asPart !== undefined && typeof show.asPart !== 'boolean') fail('show.asPart must be a boolean')
+  if (show.asPart && !p.mate) fail('show.asPart needs a footprint mate')
+  const opacity = show.opacity ?? (show.asPart ? 1 : 0.5)
   if (!(typeof opacity === 'number' && opacity >= 0 && opacity <= 1)) fail(`show.opacity must be a number from 0 to 1, got ${JSON.stringify(show.opacity)}`)
   const outlineLayer = show.outline === false ? null : String(show.outline ?? 'Dwgs.User')
   if (outlineLayer && !board.layers.some(l => l.id === outlineLayer))
@@ -297,7 +299,7 @@ function resolveOne(j: ReferenceJob, board: Board, partRefs: Map<PartState, stri
     status: rb.status,
     rotate,
     offset,
-    show: { outline: outlineLayer, bodies: show.bodies !== false, opacity, color: String(show.color ?? '#7fb2ff') },
+    show: { outline: outlineLayer, bodies: show.bodies !== false, opacity, color: String(show.color ?? '#7fb2ff'), ...(show.asPart ? { asPart: true } : {}) },
     files: [...rb.files],
     ...(src ? { src } : {}),
   }
@@ -502,9 +504,8 @@ function localPin(local: unknown, pin: unknown, board: Board, partRefs: Map<Part
   }
   if (!pad) fail(`${fp!.ref} has no pad for the mating pin ${isPinRef(local) ? (local.pad ?? local.pin) : String(pin ?? 1)}`)
   // the default gap: the part's height, a generated model's height, the top of its model file's box, else 8 mm
-  const model = fp!.model as { height?: unknown } | undefined
   const box = heights.find(h => h.ref === fp!.ref)
   const [height, from]: [number, 'height' | 'model' | 'default'] =
-    fp!.height !== undefined ? [fp!.height, 'height'] : typeof model?.height === 'number' ? [model.height, 'model'] : box?.from === 'model' ? [box.height, 'model'] : [8, 'default']
+    fp!.height !== undefined ? [fp!.height, 'height'] : box?.from === 'model' ? [box.height, 'model'] : [8, 'default']
   return { fp: fp!, pad: pad!, pads, height, from }
 }

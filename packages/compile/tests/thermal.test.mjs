@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import PCB, { h, pour, resetDefaults, route, via } from '@pcbjs/core'
 import { compileBoard } from '../dist/index.js'
 import { bbox, intersection, polysToRings } from '../dist/geom.js'
+import { connectivity } from '../dist/connectivity.js'
 import { thermalReport } from '../dist/zones.js'
 import { near } from './helpers.mjs'
 
@@ -127,6 +128,30 @@ test('thermal: connect solid and none on the pour, and the pad and footprint ove
   assert.throws(() => board(null, part({}, { thermal: { 9: 'solid' } }), gnd()), /Fixture\(\): thermal names pad "9", which the footprint does not have/)
   assert.throws(() => board(null, part({ thermal: 'spokes' }), gnd()), /<pad 1> thermal must be 'thermal', 'solid' or 'none', got "spokes"/)
   assert.throws(() => board(null, pour(net('GND'), 'F.Cu', 'M0 0 H20 V20 H0 Z', { connect: 'yes' })), /pour\(\) connect must be/)
+})
+
+test('a submicron gap between pieces of a pour leaves their pads disconnected', () => {
+  const b = board(null, part({ type: 'smd' }), gnd('solid'))
+  const fill = [
+    {
+      outer: [
+        [1, 1],
+        [13, 1],
+        [1, 13],
+      ],
+      holes: [],
+    },
+    {
+      outer: [
+        [1.001, 13],
+        [13, 1.001],
+        [13, 13],
+      ],
+      holes: [],
+    },
+  ]
+  const items = b.items.map(i => (i.kind === 'zone' ? { ...i, fill } : i))
+  assert.equal(connectivity({ ...b, items }).unconnected, 1)
 })
 
 test('thermal: vias and tracks of the net join solidly', () => {

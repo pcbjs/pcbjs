@@ -42,6 +42,15 @@ test('sexpr: lists, quoted strings with escapes, atoms', () => {
   assert.throws(() => parseSExpr('(a (b)'), /unbalanced/)
 })
 
+test('a KiCad castellated through-hole pad keeps its edge intent when placed', () => {
+  const def = readFootprint(`(footprint "Castellated"
+    (pad "1" thru_hole oval (at 0 0) (size 1.4 2.6) (drill 0.8) (layers "*.Cu" "*.Mask") (property pad_prop_castellated)))`)
+  const F = defineFootprint(def.render, def.meta)
+  const board = compileBoard(h(PCB, { name: 'Castellated' }, h('rect', { layer: 'Edge.Cuts', x: 0, y: 0, w: 10, h: 10 }), h(F({ ref: 'J1' }), { at: '5 0' })))
+  assert.equal(board.items.find(it => it.kind === 'pad').castellated, true)
+  assert.deepEqual(board.drc, [])
+})
+
 test('fixtures: a dozen and more library footprints that cover every pad shape and type', () => {
   const kinds = new Set(),
     shapes = new Set()

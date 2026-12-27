@@ -1,9 +1,9 @@
 import { validateBoard } from './validate.js'
 // The reader covers only what gerber.ts writes, so an export bug cannot pass as an orderable set.
-import type { Board, DrcMarker, Pad, Poly, Pt, Ring } from '@pcbjs/core/model'
+import type { Board, DrcMarker, Item, Pad, Poly, Pt, Ring } from '@pcbjs/core/model'
 import { area, bbox, centroid, clipRings, offsetRings, pointInPoly, polysToRings, strokeOpen, union, unionEvenOdd } from '@pcbjs/compile/internal/geom'
 import { copperLayers } from '@pcbjs/compile/internal/layers'
-import { copperLayersOf, copperRings } from '@pcbjs/compile/internal/copper'
+import { copperLayersOf, copperRings, isCastellatedPad } from '@pcbjs/compile/internal/copper'
 import { chainRings } from '@pcbjs/compile/internal/path'
 import { connectivity } from '@pcbjs/compile/internal/connectivity'
 import { marker } from '@pcbjs/compile/internal/messages'
@@ -227,10 +227,14 @@ function solid(diff: Ring[]): { area: number; at: Pt | null } {
 
 const positive = (r: Ring): Ring => (area([r]) < 0 ? r.slice().reverse() : r)
 
-// each item's rings are made to cover the item on its own before the merge: a pad mirrored to the back runs clockwise
 export function modelCopper(board: Board, layer: string, cu = copperLayers(board.copper)): Poly[] {
+  return mergeCopper(board.items, layer, cu)
+}
+
+// each item's rings are made to cover the item on its own before the merge: a pad mirrored to the back runs clockwise
+function mergeCopper(items: Item[], layer: string, cu: string[]): Poly[] {
   const rings: Ring[] = []
-  for (const it of board.items) {
+  for (const it of items) {
     if (!copperLayersOf(it, cu).includes(layer)) continue
     const rs = copperRings(it, layer)
     if (it.kind === 'pad') rings.push(...rs.map(positive))
@@ -352,6 +356,9 @@ export function checkFab(board: Board, gerbers: GerberFile[]): FabCheck {
   }
   const got = new Map<string, Poly[]>(),
     want = new Map<string, Poly[]>()
+  const castellations = board.items.filter(it => isCastellatedPad(it, board.outline))
+  const marked = new Set<Item>(castellations)
+  const ordinary = marked.size ? board.items.filter(it => !marked.has(it)) : board.items
   for (const layer of cu) {
     const g = read(layer)
     if (!g) continue
@@ -362,7 +369,16 @@ export function checkFab(board: Board, gerbers: GerberFile[]): FabCheck {
     const d = solid(clipRings('xor', gr, polysToRings(model)))
     if (d.area > FAB_TOLERANCE) fail(layer, { what: 'copper', gerber: byLayer.get(layer)!.name }, d.at!, d.area)
     if (region) {
-      const past = solid(clipRings('difference', gr, region))
+      let pastRings = clipRings('difference', gr, region)
+      if (pastRings.length && castellations.length) {
+        const pads = polysToRings(mergeCopper(castellations, layer, cu))
+        if (pads.length) {
+          // A track or other item crossing the outline still counts, even if it overlaps a castellated pad.
+          const allowed = clipRings('difference', pads, polysToRings(mergeCopper(ordinary, layer, cu)))
+          pastRings = clipRings('difference', pastRings, allowed)
+        }
+      }
+      const past = solid(pastRings)
       if (past.area > FAB_TOLERANCE) fail(layer, { what: 'outside' }, past.at!, past.area)
     }
   }

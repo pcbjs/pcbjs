@@ -36,7 +36,8 @@ export function referenceMarkup(board: Board, layer: string): string {
         parts.push(
           `<circle fill="none" stroke="currentColor" stroke-width="${w}" stroke-dasharray="0.3 0.25" cx="${f(p.at[0])}" cy="${f(p.at[1])}" r="0.6"><title>${esc(`${r.name} ${m.remote.ref}/${p.num}`)}</title></circle>`,
         )
-    out.push(`<g data-kind="reference" data-reference="${esc(r.name)}" opacity="0.8"><title>${esc(`${r.title || r.name}: ${anchorText(r)}`)}</title>${parts.join('')}</g>`)
+    const owner = r.show.asPart && r.mate ? ` data-mounted-part="${esc(r.mate.local.ref)}"` : ''
+    out.push(`<g data-kind="reference"${owner} data-reference="${esc(r.name)}" opacity="0.8"><title>${esc(`${r.title || r.name}: ${anchorText(r)}`)}</title>${parts.join('')}</g>`)
   }
   return out.join('\n')
 }
@@ -56,6 +57,7 @@ export function siteReferences(board: Board, rel: (file: string) => string): { r
       name: r.name,
       title: r.title,
       entry: rel(r.entry),
+      ...(r.show.asPart && r.mate ? { part: r.mate.local.ref } : {}),
       ...(r.mesh ? { mesh: r.mesh } : {}),
       ...(r.split !== undefined ? { split: r.split } : {}),
       transform: [...r.transform],

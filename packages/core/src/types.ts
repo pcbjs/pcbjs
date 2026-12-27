@@ -299,6 +299,8 @@ export interface PadProps {
   size: Length | [Length, Length]
   drill?: Length | [Length, Length]
   type?: PadType
+  /** a circular plated through-hole intentionally cut by the routed board profile */
+  castellated?: boolean
   /** copper layers; default F.Cu for smd, every copper layer for tht */
   layers?: string[]
   /** roundrect corner radius as a fraction of the shorter side (default 0.25) */
@@ -595,15 +597,19 @@ export interface ViaOptions {
   size?: Length
   layers?: [string, string]
 }
-/** The options of `keepout(area, opts)`: each kind of copper is kept out unless set false. */
+/** Copper restrictions default off for mechanical keepouts and on otherwise. */
 export interface KeepoutOptions {
+  /** maximum body height above the selected faces */
+  maxHeight?: Length
+  /** forbid through-hole component leads exiting on the selected faces */
+  noThroughHoleLeads?: boolean
   /** the copper layers it holds on, default every one */
   layers?: string[]
-  /** no tracks inside (default true) */
+  /** no tracks inside */
   tracks?: boolean
-  /** no vias inside (default true) */
+  /** no vias inside */
   vias?: boolean
-  /** no pour fill inside (default true) */
+  /** no pour fill inside */
   pours?: boolean
   /** nets whose copper may enter anyway, in DRC, pours and the router */
   except?: Net[]

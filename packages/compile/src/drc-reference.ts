@@ -217,7 +217,7 @@ function boxesMeet(a: Ring, b: Ring): boolean {
 }
 
 /** The body box of a footprint in board mm: the extent of its Fab graphics in its own frame, else of its pads, as the 3D view draws it. */
-function bodyRing(board: Board, fp: Footprint): Ring {
+export function bodyRing(board: Board, fp: Footprint): Ring {
   const a = (fp.rot * Math.PI) / 180,
     u: Pt = [Math.cos(a), -Math.sin(a)],
     v: Pt = [Math.sin(a), Math.cos(a)]

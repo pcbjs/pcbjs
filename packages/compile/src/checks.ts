@@ -21,6 +21,7 @@ import {
   trackWidthChecks,
   unconnectedChecks,
 } from './drc.js'
+import type { ModelBoxLoader } from './reference.js'
 import { keepoutFindings } from './route-findings.js'
 import { currentFindings } from './current.js'
 import { referenceDrc } from './drc-reference.js'
@@ -33,6 +34,7 @@ import type { FacetName } from './facets.js'
 export interface CheckCtx extends StageContext {
   conn(): Connectivity
   jobs: readonly AutoRouteJob[]
+  modelBox?: ModelBoxLoader
 }
 
 /** One check: its findings are a function of the facets it reads, so it is cached on them alone. */
@@ -80,7 +82,7 @@ export const CHECKS: readonly CheckDef[] = [
   drc('unconnected', COPPER, (b, ctx) => unconnectedChecks(b, ctx.conn())),
   drc('reference', [...COPPER, 'rest'], referenceDrc),
   drc('loops', ROUTED, loopFindings),
-  drc('keepout', ROUTED, keepoutFindings),
+  drc('keepout', [...ROUTED, 'drawings', 'models'], (b, ctx) => keepoutFindings(b, ctx.modelBox)),
   drc('cutout', ['outline'], b => cutoutFindings(b.outline)),
   drc('current', [...ROUTED, 'jobs'], (b, ctx) => currentFindings(b, ctx.jobs)),
 ]

@@ -11,6 +11,23 @@ const S = 1e5
 const toC = (r: Ring): CPath => r.map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) }))
 const fromC = (p: CPath): Ring => p.map(({ X, Y }) => [X / S, Y / S])
 
+function clipRings(rings: Ring[], outline: Ring[], operation: number): Ring[] {
+  const c = new ClipperLib.Clipper()
+  c.AddPaths(rings.map(toC), ClipperLib.PolyType.ptSubject, true)
+  c.AddPaths(outline.map(toC), ClipperLib.PolyType.ptClip, true)
+  const out: CPath[] = []
+  c.Execute(
+    operation,
+    out,
+    ClipperLib.PolyFillType.pftEvenOdd,
+    operation === ClipperLib.ClipType.ctIntersection ? ClipperLib.PolyFillType.pftEvenOdd : ClipperLib.PolyFillType.pftNonZero,
+  )
+  return out.map(fromC)
+}
+
+export const intersectRings = (rings: Ring[], outline: Ring[]): Ring[] => clipRings(rings, outline, ClipperLib.ClipType.ctIntersection)
+export const subtractRings = (rings: Ring[], cuts: Ring[]): Ring[] => clipRings(rings, cuts, ClipperLib.ClipType.ctDifference)
+
 /** Where any ring fills, an outer counting +1 and a hole -1, less the `cuts`: outers come out positive and holes negative, as signedArea counts them. */
 export function unionRings(rings: Ring[], cuts: Ring[] = []): Ring[] {
   const c = new ClipperLib.Clipper()

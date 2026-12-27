@@ -4,7 +4,9 @@ import { anchorModel, h } from '@pcbjs/core/jsx-runtime'
 import { defineFootprint } from '@pcbjs/core/internal/footprint'
 import { SchematicError } from '@pcbjs/core/internal/nets'
 import { callerSite } from '@pcbjs/core/internal/provenance'
-import { realm } from '@pcbjs/core/internal/realm'
+import type { FootprintDefinition } from './read.js'
+import { copperLayers } from '@pcbjs/core/internal/layers'
+import { boardRules, realm } from '@pcbjs/core/internal/realm'
 import type { FootprintFactory, FootprintProps, ModelSpec, PcbNode } from '@pcbjs/core/internal/types'
 import { footprintSpecs, KICAD_SILK_MODES, padPins, readKicadMod, type ElementSpec, type KFootprint, type KicadSilkMode, type KModel } from './footprint.js'
 
@@ -212,16 +214,20 @@ export interface KicadFootprintOptions {
   value?: string
   /** the 3D model, over the one the footprint names; `{ kind: 'none' }` for none */
   model?: ModelSpec
-  /** 'full' and 'open' as drawn, 'none' without any; default 'full' */
-  silk?: KicadSilkMode
+  /** 'rules' widens silk strokes to the board minimum, 'none' omits silk. */
+  silk?: KicadSilkMode | 'rules'
+  /** Select a mounting pattern in a combined footprint. Mechanical holes remain. */
+  pads?: 'smd' | 'tht'
 }
 
-export function specNodes(specs: ElementSpec[], names?: Map<string, string>): PcbNode[] {
+function specNodes(specs: ElementSpec[], names: Map<string, string>, minSilk = 0): PcbNode[] {
   return specs.map(s => {
     const { d, ...props } = s.props
     if (s.type === 'keepout') return keepout(String(d), props)
     if (d !== undefined) props.d = d
-    if (s.type === 'pad' && names?.has(String(props.num))) props.name = names.get(String(props.num))
+    if (s.type !== 'text' && typeof props.layer === 'string' && props.layer.endsWith('.SilkS') && typeof props.width === 'number' && props.width > 0 && props.width < minSilk)
+      props.width = minSilk
+    if (s.type === 'pad' && names.has(String(props.num))) props.name = names.get(String(props.num))
     return h(s.type, props, ...(s.children ?? []))
   })
 }
@@ -255,14 +261,24 @@ export function renamePins(name: string, pins: string[], pinNames: KicadPinNames
 // withPins of @pcbjs/lib renames a factory that carries this
 const RENAME = Symbol.for('pcbjs.footprint.rename')
 
-/** A footprint factory from a read footprint; its pins are the pad numbers in pad order, renamed by `pinNames`. */
-export function footprintFactory(fp: KFootprint, o: KicadFootprintOptions = {}, pinNames?: KicadPinNames): FootprintFactory<string, FootprintProps> {
-  if (o.silk !== undefined && !KICAD_SILK_MODES.includes(o.silk))
-    throw new TypeError(`${fp.name}: silk must be ${KICAD_SILK_MODES.map(m => `'${m}'`).join(', ')}, got ${JSON.stringify(o.silk)}`)
-  // without its silk it is another footprint, as KiCad's NoSilkScreen variants are
-  const id = `${fp.lib ?? libraryOf(fp.file ?? '') ?? 'kicad'}:${fp.name}${o.silk === 'none' ? '_NoSilkScreen' : ''}`
+export function footprintDefinition(source: KFootprint, o: KicadFootprintOptions, pinNames?: KicadPinNames): FootprintDefinition {
+  if (o.silk !== undefined && o.silk !== 'rules' && !KICAD_SILK_MODES.includes(o.silk))
+    throw new TypeError(`${source.name}: silk must be ${[...KICAD_SILK_MODES, 'rules'].map(m => `'${m}'`).join(', ')}, got ${JSON.stringify(o.silk)}`)
+  let fp = source
+  if (o.pads !== undefined) {
+    if (o.pads !== 'smd' && o.pads !== 'tht') throw new TypeError(`${fp.name}: pads must be 'smd' or 'tht'`)
+    const pads = fp.pads.filter(p => p.kind === 'np_thru_hole' || (p.kind === 'thru_hole') === (o.pads === 'tht'))
+    fp = { ...fp, pads }
+    const kept = new Set(padPins(fp))
+    if (!kept.size) throw new TypeError(`${fp.name}: no ${o.pads} pins`)
+    if (fp.netTie) fp.netTie = fp.netTie.map(group => group.filter(n => kept.has(n))).filter(group => group.length > 1)
+  }
+  const suffix = o.silk === 'none' ? '_NoSilkScreen' : o.silk === 'rules' ? '_SilkRules' : ''
+  const id = `${fp.lib ?? libraryOf(fp.file ?? '') ?? 'kicad'}:${fp.name}${o.pads ? '_' + o.pads.toUpperCase() : ''}${suffix}`
   const { names, pins, nc } = renamePins(fp.name, padPins(fp), pinNames)
-  const kids = specNodes(footprintSpecs(fp, ['F.Cu', 'B.Cu'], { silk: o.silk }), names)
+  const specs = (layers: number) => footprintSpecs(fp, copperLayers(layers), { silk: o.silk === 'rules' ? 'full' : o.silk })
+  const elements = specs(2)
+  const kids = o.silk === 'rules' ? null : specNodes(elements, names)
   const model = o.model ?? modelSpec(fp)
   const base: Record<string, unknown> = { id, value: o.value ?? fp.name }
   if (model) base.model = model
@@ -272,14 +288,19 @@ export function footprintFactory(fp: KFootprint, o: KicadFootprintOptions = {}, 
   if (fp.netTie) base.netTie = fp.netTie
   const render = function KicadFootprint(props: FootprintProps): PcbNode {
     const { children: more, ...rest } = props
-    return h('footprint', { ...base, ...rest }, ...kids, more)
+    const layers = realm().registry.render?.copper ?? 2
+    const minSilk = o.silk === 'rules' ? boardRules()?.silkMinWidth : 0
+    const nodes = layers !== 2 && fp.zones.length ? specNodes(specs(layers), names, minSilk) : (kids ?? specNodes(elements, names, minSilk))
+    return h('footprint', { ...base, ...rest }, ...nodes, more)
   }
   Object.defineProperty(render, 'name', { value: fp.name })
-  const f = defineFootprint<string, FootprintProps>(render, {
-    pins,
-    nc,
-    prefix: o.prefix ?? prefixOf(fp.lib, fp.name),
-  })
+  return { render, meta: { pins, nc, prefix: o.prefix ?? prefixOf(fp.lib, fp.name) }, props: base, elements, kicad: fp }
+}
+
+/** A footprint factory from a read footprint; its pins are the pad numbers in pad order, renamed by `pinNames`. */
+export function footprintFactory(fp: KFootprint, o: KicadFootprintOptions = {}, pinNames?: KicadPinNames): FootprintFactory<string, FootprintProps> {
+  const def = footprintDefinition(fp, o, pinNames)
+  const f = defineFootprint<string, FootprintProps>(def.render, def.meta)
   Object.defineProperty(f, RENAME, { value: (names: KicadPinNames, more: KicadFootprintOptions) => footprintFactory(fp, { ...o, ...more }, names) })
   return f
 }

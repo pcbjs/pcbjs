@@ -10,7 +10,7 @@ import { BuildGraph, BuildCycleError, BuildRevisionError } from '../dist/build-g
 
 afterEach(() => resetDefaults())
 
-const pad = (ref, at, n, size = 1) => fp({ ref, at, nets: { 1: n } }, h('pad', { num: 1, size: [size, size], type: 'smd' }))
+const pad = (ref, at, n, size = 1) => fp({ ref, at, height: 1.6, nets: { 1: n } }, h('pad', { num: 1, size: [size, size], type: 'smd' }))
 
 function api() {
   const V = net('V')
@@ -34,6 +34,7 @@ test('views are frozen, carry their record, and toJSON is the record', () => {
   const r1 = b.part('R1')
   assert.ok(Object.isFrozen(r1))
   assert.equal(r1.kind, 'part')
+  assert.deepEqual([r1.height, r1.heightFrom], [1.6, 'height'])
   assert.deepEqual(r1.at, [5, 10])
   assert.deepEqual(
     r1.pads.map(p => [p.ref, p.net]),

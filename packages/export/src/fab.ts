@@ -18,6 +18,9 @@ import { ipc356 } from './ipc356.js'
 import { drillMapSvg, drillReport, mapName, type DrillSet } from './drill.js'
 import { countModels } from '@pcbjs/core/internal/model-source'
 import { bareHole } from '@pcbjs/compile/internal/bare'
+import { isCastellatedPad } from '@pcbjs/compile/internal/copper'
+
+const castellationCount = (board: Board) => board.items.filter(it => isCastellatedPad(it, board.outline)).length
 
 /** The fab set's date in UTC: `date`, else `SOURCE_DATE_EPOCH` in seconds, else now, so two builds at one date are byte identical. */
 export function fabDate(date?: string, env: Record<string, string | undefined> = process.env): string {
@@ -36,6 +39,7 @@ export function fabDate(date?: string, env: Record<string, string | undefined> =
 
 /** Every other file of a fab set with its size in bytes and sha256, in name order. */
 export function fabManifest(board: Board, files: Record<string, string>, date: string): string {
+  const castellatedHoles = castellationCount(board)
   const list = Object.keys(files)
     .filter(n => n !== 'manifest.json')
     .sort()
@@ -45,7 +49,15 @@ export function fabManifest(board: Board, files: Record<string, string>, date: s
     })
   return (
     JSON.stringify(
-      { board: board.name, rev: board.rev || null, ...(board.variant ? { target: board.variant.name } : {}), generator: `pcbjs ${VERSION}`, date, files: list },
+      {
+        board: board.name,
+        rev: board.rev || null,
+        ...(board.variant ? { target: board.variant.name } : {}),
+        ...(castellatedHoles ? { castellatedHoles } : {}),
+        generator: `pcbjs ${VERSION}`,
+        date,
+        files: list,
+      },
       null,
       2,
     ) + '\n'
@@ -210,6 +222,7 @@ export function buildFab(board: Board, date = fabDate(), opts: { root?: string; 
   const bom = bomRows(board),
     tags = board.sourcingTags ?? []
   const dnp = board.footprints.filter(fp => fp.dnp).map(fp => fp.ref)
+  const castellatedHoles = castellationCount(board)
   const models = countModels(board.footprints.map(fp => ({ model: fp.model, height: fp.height ?? (bareHole(board, fp) ? 0 : 1) })))
   const sourcing = `Sourcing: ${tags.length ? `tags ${tags.join(', ')}` : 'no tags, MPN only'}; ${bom.length} row${bom.length === 1 ? '' : 's'}, ${bom.filter(r => r.sourcing.mpn === null).length} without a part number`
   const readme = [
@@ -248,6 +261,7 @@ export function buildFab(board: Board, date = fabDate(), opts: { root?: string; 
     'Holes',
     ...(pth ? pth.tools.map(t => `  ${t.d.toFixed(2)} mm plated x${t.count}`) : ['  none plated']),
     ...(npth ? npth.tools.map(t => `  ${t.d.toFixed(2)} mm non-plated x${t.count}`) : []),
+    ...(castellatedHoles ? [`  Castellated holes: ${castellatedHoles}. Order with the fabricator's castellated-hole process enabled.`] : []),
     '',
     'Checks',
     `  DRC: ${errors.length} errors, ${warnings.length} warnings, ${board.unconnected} unconnected`,

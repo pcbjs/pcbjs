@@ -1482,6 +1482,7 @@ export function flatten(root: Child, target?: VariantSpec, opts: CompileOptions 
         const layersOut = layersIn.map(l => layer(n, l, flipped))
         if (p.net !== undefined) throw new CompileError(`<pad ${num} net> is not taken; a part's pads get their nets from .connect()${where(n)}`, srcOf(n))
         if (p.nc !== undefined && typeof p.nc !== 'boolean') throw new CompileError(`<pad ${num}> nc must be true or false${where(n)}`, srcOf(n))
+        if (p.castellated !== undefined && typeof p.castellated !== 'boolean') throw new CompileError(`<pad ${num}> castellated must be true or false${where(n)}`, srcOf(n))
         const pad = add<Pad>(
           {
             kind: 'pad',
@@ -1496,6 +1497,7 @@ export function flatten(root: Child, target?: VariantSpec, opts: CompileOptions 
             size: [w, h],
             drill,
             type,
+            ...(p.castellated ? { castellated: true } : {}),
             layers: layersOut,
             poly: applyRing(m, ring),
             maskExpansion: p.maskExpansion !== undefined ? mm(p.maskExpansion) : undefined,
@@ -1618,11 +1620,20 @@ export function flatten(root: Child, target?: VariantSpec, opts: CompileOptions 
         const ls = [...new Set(names.map(q => layer(n, q, ctx.flipped)))]
         for (const l of ls) if (!cu.includes(l)) throw new CompileError(`keepout() layer ${l} is not a copper layer${where(n)}`, srcOf(n))
         if (typeof p.d !== 'string') throw new CompileError(`keepout() needs an area${where(n)}`, srcOf(n))
-        const flag = (k: string) => {
+        const flag = (k: string, fallback: boolean): boolean => {
           const v = p[k]
           if (v !== undefined && typeof v !== 'boolean') throw new CompileError(`keepout() ${k} must be true or false${where(n)}`, srcOf(n))
-          return v !== false
+          return v ?? fallback
         }
+        const maxHeight = p.maxHeight === undefined ? undefined : mm(p.maxHeight)
+        if (maxHeight !== undefined && maxHeight < 0) throw new CompileError(`keepout() maxHeight must be nonnegative${where(n)}`, srcOf(n))
+        const noThroughHoleLeads = flag('noThroughHoleLeads', false)
+        const mechanical = maxHeight !== undefined || noThroughHoleLeads
+        const tracks = flag('tracks', !mechanical)
+        const vias = flag('vias', !mechanical)
+        const pours = flag('pours', !mechanical)
+        const outer = (l: string) => l === 'F.Cu' || l === 'B.Cu'
+        if (mechanical && !ls.some(outer)) throw new CompileError(`mechanical keepout() needs an outer face${where(n)}`, srcOf(n))
         // counter-clockwise, so pours and the router can union and subtract with the nonzero rule
         const ccw = (r: Ring): Ring => {
           let a = 0
@@ -1649,11 +1660,13 @@ export function flatten(root: Child, target?: VariantSpec, opts: CompileOptions 
         flat.keepouts.push(
           local(
             {
-              layers: cu.filter(l => ls.includes(l)),
+              layers: cu.filter(l => ls.includes(l) && (!mechanical || tracks || vias || pours || outer(l))),
               outline: rings,
-              tracks: flag('tracks'),
-              vias: flag('vias'),
-              pours: flag('pours'),
+              tracks,
+              vias,
+              pours,
+              ...(maxHeight !== undefined ? { maxHeight } : {}),
+              ...(noThroughHoleLeads ? { noThroughHoleLeads } : {}),
               ...(except.length ? { except } : {}),
               ...(ctx.fp ? { ref: ctx.fp.rec.ref } : {}),
               ...origin,
@@ -2129,7 +2142,7 @@ export function flatten(root: Child, target?: VariantSpec, opts: CompileOptions 
   const missingOutline = new Map<string, Set<string>>()
   const layoutAt = new Map<InstanceState, ActiveLayout>()
   const groupAt = new Map<string, Src | undefined>()
-  const scope = beginCompile(flat.rules)
+  const scope = beginCompile(flat.rules, copper)
   try {
     const root: Ctx = { m: IDENTITY, flipped: false, fp: null, chain: [], layouts: [], levels: [], groups: [], grid: null }
     if (boardGrid !== undefined && !isGrid(boardGrid))

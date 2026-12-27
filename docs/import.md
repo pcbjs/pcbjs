@@ -32,13 +32,14 @@ export default <PCB name="Amp" rev="0.1.0"><rect layer="Edge.Cuts" x={0} y={0} w
 | `prefix` | ref prefix, by default from library and name: `R_0603` is R, `SOIC` U |
 | `value` | default value, the footprint name |
 | `model` | model over the footprint's, relative to the calling file; `{ kind: 'none' }` for none |
-| `silk` | `'none'` leaves out the silk |
+| `silk` | `'rules'` widens thin silk strokes to the board's `silkMinWidth`. `'none'` omits silk. The default keeps library widths. |
+| `pads` | `'smd'` or `'tht'` selects a mounting pattern before pin renaming. Both retain non-plated holes. Omit to keep all pads. |
 
 - The pins are the pad numbers in pad order; `withPins(factory, names)` of `@pcbjs/lib` renames them by a list in pin order or a record by pad number, and a pad named `NC` is no pin.
 - The reference is `Lib:Name`, a bare `Name` or a `.kicad_mod` path, searched in: `.pretty` folders in the project root, `lib/`, `footprints/` and `lib/footprints/`; `kicad.footprints` of pcb.config.ts; `KICAD_FOOTPRINTS`, a path list; the installed library from `KICAD10_FOOTPRINT_DIR`, its older names or the install folder. Read once per path and content.
 - `${KICAD10_3DMODEL_DIR}`, `${KICAD9_3DMODEL_DIR}`, `${KICAD8_3DMODEL_DIR}` and older names resolve to the installed `3dmodels` or `kicad.models`, `${KIPRJMOD}` to the project root or the `.kicad_pcb` folder in an import. A missing `.wrl` becomes the `.step` beside it; `pcbjs model add <file> --ref U1 --write` copies one into `models/`.
 - An import writes a library model as `file: 'kicad:<Lib>.3dshapes/<Name>.step'`, 3d.md, and a project model relative to the module, there or not.
-- `readFootprint(textOrPath)` returns the definition: `defineFootprint(def.render, def.meta)` makes the factory, `def.elements` is pads, graphics and text as data.
+- `readFootprint(textOrPath, options)` accepts the same options and returns the definition. `defineFootprint(def.render, def.meta)` makes the factory, `def.elements` is pads, graphics and text as data.
 
 ## What a footprint import carries
 
@@ -48,6 +49,7 @@ export default <PCB name="Amp" rev="0.1.0"><rect layer="Edge.Cuts" x={0} y={0} w
 | `circle`, `rect`, `oval`, `roundrect` | the same; `roundrect_rratio` as `roundness` |
 | trapezoid, chamfered rect, copper offset from hole, custom | `shape: 'custom'` with `points` |
 | drills round and slotted, pad rotation, copper layers, smd on `B.Cu` | the same |
+| `pad_prop_castellated` on a plated through-hole pad | `castellated` when the importer keeps the pad as one item |
 | `solder_mask_margin` | `maskExpansion` |
 | pad `clearance`, 0 meaning none | its `clearance` |
 | negative `solder_paste_margin`, `solder_paste_margin_ratio` | `pasteShrink`, `pasteRatio`; a positive margin a grown `paste` window |

@@ -56,13 +56,44 @@ test('net tie: net_tie_pad_groups is read, written by the importer and compiles 
 
 test('kicadFootprint silk: none drops the footprint silk, full and open keep it', () => {
   const silkOf = F => {
-    const b = compileBoard(h(PCB, { name: 'T' }, h('rect', { layer: 'Edge.Cuts', x: 0, y: 0, w: 10, h: 10 }), h(F({ ref: 'R1' }), { at: '5 5', 'ref:at': false })))
-    return { n: b.items.filter(i => i.layer.endsWith('.SilkS')).length, id: b.footprints[0].id }
+    const b = compileBoard(
+      h(PCB, { name: 'T', rules: { silkMinWidth: 0.2 } }, h('rect', { layer: 'Edge.Cuts', x: 0, y: 0, w: 10, h: 10 }), h(F({ ref: 'R1' }), { at: '5 5', 'ref:at': false })),
+    )
+    return { thin: b.drc.some(m => m.rule === 'silk-width'), n: b.items.filter(i => i.layer.endsWith('.SilkS')).length, id: b.footprints[0].id }
   }
   const full = silkOf(kicadFootprint('Resistor_SMD:R_0603_1608Metric'))
   assert.ok(full.n > 0, 'the library footprint draws silk')
   assert.equal(full.id, 'Resistor_SMD:R_0603_1608Metric')
   assert.deepEqual(silkOf(kicadFootprint('Resistor_SMD:R_0603_1608Metric', { silk: 'open' })), full)
-  assert.deepEqual(silkOf(kicadFootprint('Resistor_SMD:R_0603_1608Metric', { silk: 'none' })), { n: 0, id: 'Resistor_SMD:R_0603_1608Metric_NoSilkScreen' })
+  assert.deepEqual(silkOf(kicadFootprint('Resistor_SMD:R_0603_1608Metric', { silk: 'none' })), { thin: false, n: 0, id: 'Resistor_SMD:R_0603_1608Metric_NoSilkScreen' })
+  assert.equal(full.thin, true)
+  const wide = silkOf(kicadFootprint('Resistor_SMD:R_0603_1608Metric', { silk: 'rules' }))
+  assert.equal(wide.n, full.n)
+  assert.equal(wide.thin, false)
   assert.throws(() => kicadFootprint('Resistor_SMD:R_0603_1608Metric', { silk: 'thin' }), /silk must be 'full', 'open', 'none'/)
+})
+
+test('a combined KiCad footprint filters the copper pads before assigning pin names', () => {
+  const source = `(footprint "Combo" (layer "F.Cu")
+    (pad "1" thru_hole custom (at 0 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask")
+      (options (anchor circle))
+      (primitives (gr_poly (pts (xy 1 1) (xy 1 -1) (xy 0 -1) (xy 0 1)) (width 0) (fill yes))))
+    (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask"))
+    (pad "" np_thru_hole circle (at 4 0) (size 1 1) (drill 1) (layers "*.Cu" "*.Mask"))
+    (zone (layers "F.Cu" "B.Cu" "In1.Cu") (keepout (tracks not_allowed))
+      (polygon (pts (xy 0 0) (xy 0 1) (xy 1 1)))))`
+  const smd = readFootprint(source, { pads: 'smd', pinNames: ['SIG'] })
+  assert.deepEqual(smd.meta.pins, ['SIG'])
+  const F = defineFootprint(smd.render, smd.meta)
+  const b = compileBoard(h(PCB, { name: 'T' }, h('rect', { layer: 'Edge.Cuts', x: 0, y: 0, w: 12, h: 10 }), h(F({ ref: 'U1' }), { at: '5 5' })))
+  assert.deepEqual(
+    b.items.filter(i => i.kind === 'pad').map(p => p.type),
+    ['smd', 'npth'],
+  )
+  assert.deepEqual(b.keepouts[0].layers, ['F.Cu', 'B.Cu'])
+  const tht = readFootprint(source, { pads: 'tht' })
+  assert.deepEqual(tht.meta.pins, ['1'])
+  const points = tht.elements.find(e => e.type === 'pad' && e.props.num === '1').props.points
+  assert.equal(Math.max(...points.map(([x]) => x)), 1, 'the reversed polygon adds to the circular anchor')
+  assert.equal(Math.min(...points.map(([x]) => x)), -1)
 })

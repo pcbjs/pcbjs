@@ -1,8 +1,17 @@
-import type { Board, Item, Ring } from '@pcbjs/core/model'
+import type { Board, Item, Pad, Ring } from '@pcbjs/core/model'
 import { circleRing } from './path.js'
 import { bbox, offset, polysToRings, strokeClosed, strokeOpen } from './geom.js'
 import { isCopper } from './layers.js'
-import { EdgeSet, type Box } from './spatial.js'
+import { EdgeSet, ringEdges, segDist, type Box } from './spatial.js'
+
+/** The profile must cross the bore, with copper lands on both faces. */
+export function isCastellatedPad(it: Item, outline: Ring[]): it is Pad & { castellated: true; drill: [number, number] } {
+  if (it.kind !== 'pad' || !it.castellated || it.type !== 'tht' || !it.drill || it.drill[0] !== it.drill[1]) return false
+  if (!it.layers.includes('F.Cu') || !it.layers.includes('B.Cu')) return false
+  const reach = it.drill[0] / 2 - 0.0005
+  for (const [a, b] of ringEdges(outline)) if (segDist(it.at, it.at, a, b) < reach) return true
+  return false
+}
 
 const cache = new WeakMap<Item, Map<string, Ring[]>>()
 /** Everything derived from an item's copper rings, keyed by kind, layer and distance; an item is never written, so neither goes stale. */

@@ -59,6 +59,7 @@ A part's ref is the name of its constant, KiCad's ref as it is, `J_HR`; a part m
 
 - Silk is cleared from mask openings in the Gerbers, as `--subtract-soldermask`, and `silk-over-pad` warns per stroke. Stdlib silk is already broken around pads.
 - Every silk stroke is checked against `silkMinWidth`, KiCad checks only text, so the importer sets it to the thinnest silk drawn.
+- For library parts, `kicadFootprint('Lib:Name', { silk: 'rules' })` raises thin graphic strokes to the board minimum. Check clearances after widening.
 - KiCad's NoSilkScreen footprint is `silk: 'none'`, `JST_PH(6, 'side', { silk: 'none' })`, a footprint factory as every generator; a side entry's default leaves the mating face open.
 
 ## Gerbers against KiCad's

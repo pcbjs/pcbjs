@@ -32,6 +32,8 @@ export type HeightSource = 'height' | 'model' | 'bare' | 'default'
 
 /** What the reference shows in 2D and 3D. */
 export interface ReferenceShow {
+  /** Use the mated footprint’s 3D body, natural board colours and Parts visibility. */
+  asPart?: boolean
   /** the layer the 2D drawing goes on, default Dwgs.User; false for none */
   outline?: string | false
   /** the part bodies in 3D, default true */
@@ -146,7 +148,7 @@ export interface BoardReference {
   flip?: boolean
   /** where the referenced board's own frame goes in this board's 3D frame */
   transform: Mat4
-  show: { outline: string | null; bodies: boolean; opacity: number; color: string }
+  show: { outline: string | null; bodies: boolean; opacity: number; color: string; asPart?: boolean }
   /** its slab silhouette in this board's mm, seen from the top, including thickness when tilted */
   outline: Ring[]
   /** the z range of its slab in this board's 3D frame */
@@ -176,6 +178,8 @@ export type { Length }
 
 /** A reference as the site carries it: enough to load its mesh, place it and link to its page. */
 export interface SiteReference {
+  /** The local footprint that owns this model. */
+  part?: string
   name: string
   title: string
   /** the entry relative to this project's root */

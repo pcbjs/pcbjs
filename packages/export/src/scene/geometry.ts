@@ -1,8 +1,8 @@
 // rings travel flat: every point in one Float64Array, the point count of each ring in a Uint32Array
-import type { SiteData } from '@pcbjs/core/site-data'
-import type { FlatRings } from '@pcbjs/core/site-shapes'
+import type { SiteData, SiteItem } from '@pcbjs/core/site-data'
+import { shapeOf, type FlatRings } from '@pcbjs/core/site-shapes'
 import { RingIndex, ringsToPolys } from './shapes.js'
-import { unionRings } from './merge.js'
+import { intersectRings, subtractRings, unionRings } from './merge.js'
 import { extrude, type Layer, type P, type Poly } from './extrude.js'
 
 type Ring = [number, number][]
@@ -138,13 +138,64 @@ function drillRing(x: number, y: number, d: number, len: number, a: number): P[]
 
 function slabPolys(j: Extract<GeoJob, { kind: 'slab' }>): Poly[] {
   const rings = unflatten(j.outline)
-  const outer = new RingIndex(rings[0])
-  const holes: P[][] = []
-  for (const r of rings.slice(1)) if (outer.inside(r[0])) holes.push(flip(r))
+  const cuts: Ring[] = []
   const dr = j.drills
-  for (let i = 0; i < dr.length; i += DRILL) if (outer.inside([dr[i], dr[i + 1]])) holes.push(drillRing(dr[i], dr[i + 1], dr[i + 2], dr[i + 3], dr[i + 4]))
-  if (j.openings) for (const r of unflatten(j.openings)) if (r.every(p => outer.inside(p))) holes.push(flip(r))
-  return [{ outer: flip(rings[0]), holes }]
+  for (let i = 0; i < dr.length; i += DRILL) cuts.push(drillRing(dr[i], dr[i + 1], dr[i + 2], dr[i + 3], dr[i + 4]).map(([x, y]) => [x, -y]))
+  if (j.openings) cuts.push(...unflatten(j.openings))
+  return ringsToPolys(subtractRings(rings, cuts)).map(p => ({ outer: flip(p.outer), holes: p.holes.map(flip) }))
+}
+
+/** Finished-board copper; fabrication artwork keeps the full castellated land. */
+export function visibleRings(b: SiteData, it: SiteItem, rings = shapeOf(b, it.id)): Ring[] {
+  return it.castellated && b.outline.length ? intersectRings(rings, b.outline) : rings
+}
+
+/** Open plating wall, clipped along the routed profile without closing the half-hole. */
+export function barrelGeometry(ring: Ring, outline: Ring[] = []): { position: Float32Array; normal: Float32Array } {
+  const regions = outline.map(r => new RingIndex(r))
+  const inside = (p: [number, number]) => !regions.length || regions.reduce((n, r) => n + Number(r.inside(p)), 0) % 2 === 1
+  const center = ring.reduce(([x, y], p) => [x + p[0] / ring.length, y + p[1] / ring.length], [0, 0])
+  const position: number[] = [],
+    normal: number[] = []
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i],
+      b = ring[(i + 1) % ring.length]
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1],
+      ts = [0, 1]
+    for (const r of outline)
+      for (let j = 0; j < r.length; j++) {
+        const c = r[j],
+          d = r[(j + 1) % r.length],
+          ex = d[0] - c[0],
+          ey = d[1] - c[1]
+        const det = dx * ey - dy * ex
+        if (Math.abs(det) < 1e-12) continue
+        const t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / det
+        const u = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / det
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push(t)
+      }
+    ts.sort((x, y) => x - y)
+    const at = (t: number): [number, number] => [a[0] + t * dx, a[1] + t * dy]
+    let nx = dy,
+      ny = dx
+    const length = Math.hypot(nx, ny) || 1
+    nx /= length
+    ny /= length
+    if (nx * (center[0] - (a[0] + b[0]) / 2) - ny * (center[1] - (a[1] + b[1]) / 2) < 0) {
+      nx = -nx
+      ny = -ny
+    }
+    for (let j = 1; j < ts.length; j++) {
+      if (ts[j] - ts[j - 1] < 1e-12 || !inside(at((ts[j] + ts[j - 1]) / 2))) continue
+      const reverse = nx * -dy + ny * -dx < 0
+      const [ax, ay] = at(ts[reverse ? j : j - 1]),
+        [bx, by] = at(ts[reverse ? j - 1 : j])
+      position.push(ax, -ay, 0, bx, -by, 0, bx, -by, 1, ax, -ay, 0, bx, -by, 1, ax, -ay, 1)
+      for (let k = 0; k < 6; k++) normal.push(nx, ny, 0)
+    }
+  }
+  return { position: new Float32Array(position), normal: new Float32Array(normal) }
 }
 
 export function runJob(j: GeoJob): GeoResult {

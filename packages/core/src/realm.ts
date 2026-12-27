@@ -5,13 +5,14 @@ import type { BoundRoute, InstanceState, PartState } from './part.js'
 import type { Component, Rules, Src } from './types.js'
 
 /** The shape of Realm, raised whenever a field changes: two copies of core with different numbers cannot share one. */
-export const REALM_ABI = 1
+export const REALM_ABI = 2
 
 /** The board being rendered: the instance path, the counts behind its refs and the rules its parts see. */
 export interface RenderScope {
   stack: string[]
   counts: Map<string, number>
   rules?: Readonly<Rules>
+  copper?: number
 }
 
 /** What evaluating a project's modules leaves: its parts, instances and bound routes by file, and the counters behind them. */
@@ -114,11 +115,11 @@ export interface CompileScope {
 }
 
 /** Start a compile: a new epoch, a snapshot of module-level parts, and a render scope. */
-export function beginCompile(rules?: Readonly<Rules>): CompileScope {
+export function beginCompile(rules?: Readonly<Rules>, copper?: number): CompileScope {
   const r = realm().registry
   r.epoch++
   const scope: CompileScope = { parts: [...r.parts], instances: [...r.instances], prev: r.render }
-  r.render = { stack: [], counts: new Map(), rules }
+  r.render = { stack: [], counts: new Map(), rules, copper }
   return scope
 }
 export function endCompile(scope: CompileScope): void {

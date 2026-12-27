@@ -210,6 +210,19 @@ test('keepout: it checks its layers and area, and a keepout in a back-side footp
   assert.equal(b.keepouts[0].pours, false)
 })
 
+test('mechanical keepout checks the body and through-hole exit on opposite faces, leaving copper alone', () => {
+  const part = fp({ ref: 'J1', at: '10 5', side: 'B', height: 3 }, h('pad', { num: 1, size: 2, drill: 1, type: 'tht' }))
+  const box = 'M8 3 H12 V7 H8 Z'
+  const b = compileBoard(board(part, via(null, '11.6 6.5'), keepout(box, { maxHeight: '2mm', noThroughHoleLeads: true })), opts)
+  const hits = rule(b, 'keepout')
+  assert.deepEqual(
+    hits.map(m => m.layer),
+    ['B.Cu', 'F.Cu'],
+  )
+  assert.deepEqual([hits[0].measured.value, hits[0].required.value], [3, 2])
+  assert.match(hits[1].message, /lead J1\/1/)
+})
+
 test('keepout: except lets the listed nets in, in the DRC, the pours and the router, and keeps every other net out', () => {
   // a wall across the whole board on both layers: only an exempt net can cross it
   const wall = 'M9 0 H11 V10 H9 Z'
