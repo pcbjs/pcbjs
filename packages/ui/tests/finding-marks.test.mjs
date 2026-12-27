@@ -14,7 +14,7 @@ registerHooks({
     }
   },
 })
-const { DOT, RATS, ratsZoom, dotLook, dotShape, dotTitle, dotUnder, findingDots, findingLines, findingNotes, labelOf, noteShown, ratsWidth, shownLines, spread, worst } =
+const { DOT, RATS, ratsZoom, dotLook, dotShape, dotTitle, dotUnder, findingDots, findingLines, findingNotes, labelOf, lineLabels, ratsWidth, spread, worst } =
   await import('../src/finding-marks.ts')
 
 const onRats = {
@@ -192,7 +192,7 @@ test('an unconnected finding is labelled by its net behind the broken-connection
   )
 })
 
-test('ratsnest labels show in the DRC tab, else only on the line hovered, else on the lines holding a focused or selected finding; markers always', () => {
+test('ratsnest labels name only the hovered and selected findings', () => {
   const s = site([unconnected, clearance])
   const other = {
     ...unconnected,
@@ -217,15 +217,19 @@ test('ratsnest labels show in the DRC tab, else only on the line hovered, else o
   }
   const lines = findingLines({ ...s, drc: [unconnected, other], ratsnest: [...s.ratsnest, { net: 'GND', from: [1, 1], to: [2, 2] }] })
   const none = new Set()
-  assert.deepEqual([...shownLines(lines, { review: true, hover: null, ids: none })], [0, 1])
-  assert.deepEqual([...shownLines(lines, { review: false, hover: null, ids: none })], [])
-  assert.deepEqual([...shownLines(lines, { review: false, hover: 1, ids: new Set([unconnected.id]) })], [1], 'the hover alone')
-  assert.deepEqual([...shownLines(lines, { review: false, hover: null, ids: new Set([unconnected.id]) })], [0])
-  assert.equal(noteShown({ line: null }, new Set()), true)
-  assert.equal(noteShown({ line: 1 }, new Set([0])), false)
+  assert.deepEqual(
+    lines.map(l => lineLabels(l, none, false)),
+    [[], []],
+  )
+  assert.deepEqual(
+    lines.map((l, i) => lineLabels(l, new Set([unconnected.id]), i === 1)),
+    [[unconnected], [other]],
+  )
+  assert.deepEqual(lineLabels({ ...lines[0], findings: [unconnected, other] }, none, true), [unconnected])
+  assert.deepEqual(lineLabels({ ...lines[0], findings: [unconnected, other] }, new Set([other.id]), false), [other])
 })
 
-test('the ratsnest width follows the zoom between a floor and a ceiling, a finding and the focused line wider by their ratios', () => {
+test('the ratsnest width follows the zoom between a floor and a ceiling, the focused line wider by its ratio', () => {
   assert.equal(ratsWidth('plain', 1), RATS.fit, 'the plain width at the default fit')
   assert.ok(ratsWidth('plain', 2) > RATS.fit && ratsWidth('plain', 2) < RATS.fit * 2, 'zooming in thickens it a little')
   assert.equal(ratsWidth('plain', 100), RATS.ceiling)

@@ -474,6 +474,7 @@ function makeBoard(name: string, edit: EditSession, stop: () => void): BoardStor
   }
   function syncFrame(was: Selection) {
     if (JSON.stringify(s.sel.isolate) !== JSON.stringify(was.isolate)) frameIsolation(s.sel)
+    else if (s.frame?.owner && s.frame.owner === was.finding && s.sel.finding !== was.finding) s.frame = null
     else if (s.frame?.owner && !s.sel.finding && s.sel.anchor !== s.frame.owner) s.frame = null
   }
   function frameIsolation(next: Selection) {

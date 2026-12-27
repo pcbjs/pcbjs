@@ -1,6 +1,6 @@
 // What a view or a panel draws from: the board, the pane it shows in, the view preferences and the command bus, and the page around it
 // when there is one. A board page provides it; a component on its own gets its board's, shared by every component of that board.
-import { inject, onBeforeUnmount, onMounted, type InjectionKey } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, toRefs, type InjectionKey } from 'vue'
 import type { BoardStore } from './board-store'
 import type { PaneState } from './pane'
 import type { CommandBus } from './keys'
@@ -9,13 +9,20 @@ import type { SourceKind, SourceTarget } from './source'
 
 export type Theme = 'light' | 'dark'
 
-/** What every view of a page shares: the grid and the ratsnest, cmd or ctrl held for a deep-select, and the theme set, null following the system. */
-export interface ViewPrefs {
+export interface SharedViewPrefs {
   grid: boolean
   ratsnest: boolean
+  parts: boolean
   deep: boolean
   theme: Theme | null
 }
+
+export interface ViewPrefs extends SharedViewPrefs {
+  drc: boolean
+  erc: boolean
+}
+
+export type ViewToggle = Exclude<keyof ViewPrefs, 'deep' | 'theme'>
 
 export interface PaneContext {
   board: BoardStore
@@ -25,7 +32,7 @@ export interface PaneContext {
   /** the page around, null for a component on its own */
   shell: Shell | null
   theme(): Theme
-  toggle(pref: 'grid' | 'ratsnest'): void
+  toggle(pref: ViewToggle): void
   /** A word to the reader, as the page's toast shows it. */
   say(text: string, err?: boolean): void
   /** Open a source location: the editor in dev, the repository host in a built site. */
@@ -69,5 +76,44 @@ export function save(key: string, value: string | null) {
     value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value)
   } catch {
     /* not persisted */
+  }
+}
+
+export const sharedViewPrefs = (): SharedViewPrefs => reactive({ grid: true, ratsnest: true, parts: true, deep: false, theme: null })
+
+/** Keep source paths separate even when boards in different projects have the same name. */
+export function checkSource(entry: string | undefined, root?: string, site?: string): string | null {
+  if (!entry) return null
+  const file = entry.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (/^(?:[A-Za-z]:\/|\/)/.test(file)) return file
+  if (root) return `${root.replace(/\\/g, '/').replace(/\/$/, '')}/${file}`
+  return site ? JSON.stringify([site, file]) : file
+}
+
+/** Check visibility follows the source, including when a different target of that source is shown. */
+export function checkViewPrefs(mounted: () => boolean) {
+  const changed = reactive(new Map<string, boolean>())
+  return (shared: SharedViewPrefs, source: () => string | null): ViewPrefs => {
+    function check(kind: 'drc' | 'erc') {
+      const local = reactive({ shown: true })
+      const key = () => {
+        const path = source()
+        return path && `pcbjs:checks:${kind}:${path}`
+      }
+      return computed({
+        get() {
+          const k = key()
+          return k && mounted() ? (changed.get(k) ?? load(k) !== '0') : local.shown
+        },
+        set(shown: boolean) {
+          const k = key()
+          if (k && mounted()) {
+            changed.set(k, shown)
+            save(k, shown ? null : '0')
+          } else local.shown = shown
+        },
+      })
+    }
+    return reactive({ ...toRefs(shared), drc: check('drc'), erc: check('erc') })
   }
 }

@@ -135,6 +135,32 @@ test('the copper of a net on a layer with several items is one merged piece of t
   assert.ok(batchOf(s, 'F.Mask') && batchOf(s, 'B.Cu'))
 })
 
+test('a mounted board arriving with Parts off belongs to its footprint and follows its side visibility', async () => {
+  const b = board()
+  const part = b.footprints[0]
+  part.side = 'B'
+  b.references = [{ name: 'child', mesh: 'child', part: part.ref }]
+  let deliver
+  const { s } = scene(b, {
+    reference: () =>
+      new Promise(resolve => {
+        deliver = resolve
+      }),
+  })
+  const off = paint(b, [], { hidden: new Set(['bodies:F', 'bodies:B']) })
+  s.paint(off, null)
+  const model = new THREE.Group()
+  model.add(body())
+  deliver(model)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(s.groups.has('References'), false)
+  assert.equal(model.parent.parent.userData.ref, part.ref)
+  assert.equal(s.groups.get('bodies:B').visible, false)
+  s.paint(paint(b, []), off)
+  assert.equal(s.groups.get('bodies:B').visible, true)
+  s.dispose()
+})
+
 test('at rest every batch, the barrels and the bodies are one draw each', () => {
   const { s, b } = scene()
   s.paint(paint(b, []), null)
@@ -271,7 +297,10 @@ test('a ray from above picks the pad over the pour, a via’s plating, never a s
   // the track of S1 over the GND pour, both merged copper, clear of every body
   const ray = new THREE.Ray(new THREE.Vector3(10.5, -7.5, 20), new THREE.Vector3(0, 0, -1))
   assert.equal(s.pick(ray, { ids: new Set(), refs: new Set() }).info.id, 9)
-  assert.equal(s.pick(new THREE.Ray(new THREE.Vector3(1, -5, 20), new THREE.Vector3(0, 0, -1)), { ids: new Set(), refs: new Set() }).info.ref, 'R1')
+  const bodyRay = new THREE.Ray(new THREE.Vector3(1, -5, 20), new THREE.Vector3(0, 0, -1))
+  const part = s.pick(bodyRay, { ids: new Set(), refs: new Set() })
+  assert.equal(part.info.ref, 'R1')
+  assert.ok(Math.abs(s.orbitPoint(bodyRay, part).z - s.faceZ('F.Cu') - 0.25) < 1e-6, 'the orbit starts at the top of the component')
   const zone = s.pick(new THREE.Ray(new THREE.Vector3(25, -25, 20), new THREE.Vector3(0, 0, -1)), { ids: new Set(), refs: new Set() })
   assert.equal(zone.info.kind, 'zone')
   assert.deepEqual(zone.at, [25, 25])

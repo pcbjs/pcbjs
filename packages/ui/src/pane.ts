@@ -8,7 +8,7 @@ import type { HoverTarget } from './sync'
 import type { BoardStore } from './board-store'
 import { clearReady } from './ready'
 import { schematicFinding } from './schematic-findings'
-import { markAt } from './finding-marks'
+import { findingPart, markAt } from './finding-marks'
 import { cancelFocus, type FocusSlot } from './focus-transaction'
 
 type Box = [number, number, number, number]
@@ -130,7 +130,7 @@ export function paneEffects(board: BoardStore, pane: PaneState): void {
       if (id && board.site) {
         pane.tab = board.site.erc.some(m => m.id === id) ? 'erc' : 'drc'
         const m = [...board.site.drc, ...board.site.erc].find(m => m.id === id)
-        const at = m && markAt(m)
+        const at = m && (findingPart(board.site, m)?.at ?? markAt(m))
         if (at && m?.layer !== 'sch') focus = atFocus(pane.focus, [at[0], at[1]], 2)
         const sch = board.site.erc.find(m => m.id === id && schematicFinding(m))
         if (sch?.at) schFocus = atFocus(pane.schFocus, sch.at, 2)

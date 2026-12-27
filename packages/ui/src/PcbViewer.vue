@@ -41,7 +41,10 @@ watch(
 // fetched after mount only: a prerendered page shows what it was rendered with
 const shown = (v: View): FacetName[] => [...new Set([...VIEW_FACETS[v], ...EVERY])]
 const fetchShown = () => board.value.want(props.view ? shown(props.view) : [...FACET_NAMES])
-onMounted(fetchShown)
+onMounted(() => {
+  shell.mountPrefs()
+  fetchShown()
+})
 watch(at, fetchShown)
 // a view switched to later fetches what it shows, and the page around hears of it
 watch(

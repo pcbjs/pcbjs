@@ -3,11 +3,9 @@ import { computed } from 'vue'
 import type { SiteFinding } from '@pcbjs/core/site-data'
 import { refNet } from '@pcbjs/core/ref'
 import type { PaneContext } from '../context'
-import { useActions } from './actions'
-import { markAt } from '../finding-marks'
-import { ercTarget, knownRefs } from '../schematic'
+import { narrow, useActions } from './actions'
+import { findingPart, markAt } from '../finding-marks'
 import { schFindingAt } from '../schview'
-import { refsOfUids } from '../source'
 import { checkSummary, drcSummary, ercSummary, targetName } from '../variants'
 
 /** What a failed route was blocked by: a part to select or a point to zoom to. */
@@ -63,26 +61,23 @@ export function useTargets(ctx: PaneContext) {
 export function useFindings(ctx: PaneContext) {
   const { board: store, pane } = ctx
   const { selectRef, gotoDrc, gotoSch } = useActions(ctx)
-  const erc = computed(() => store.site?.erc ?? null)
+  function gotoBoard(at: [number, number]) {
+    if (pane.mode === '3d') {
+      if (narrow()) pane.drawer = null
+    } else gotoDrc(at)
+  }
   /** A finding row: the finding in focus by its id, and the view pans to it. */
   function gotoFinding(d: SiteFinding) {
     store.focusFinding(d)
-    pane.tab = store.site?.erc.includes(d) ? 'erc' : 'drc'
-    if (pane.tab === 'erc') gotoErc(d)
-    else {
-      const at = markAt(d)
-      if (at) gotoDrc(at)
-    }
-  }
-  // an ERC row: the point when it has one, else the part its refs or items name, staying on the ERC tab
-  function gotoErc(d: SiteFinding) {
-    const b = store.site
-    if (!b) return
+    pane.tab = d.kind
+    if (pane.mode === 'checks') return
     const sch = schFindingAt(d)
     if (sch) return gotoSch(sch)
-    const t = ercTarget(d, knownRefs(b), d.items?.length ? refsOfUids(b, d.items) : undefined)
-    if (t?.kind === 'at') gotoDrc(t.at)
-    else if (t) selectRef(t.ref, true, true)
+    const b = store.site
+    const part = b && findingPart(b, d)
+    if (pane.mode === '3d' && part) store.frame = { ref: part.ref, box: null, owner: d.id }
+    const at = part?.at ?? markAt(d)
+    if (at) return gotoBoard(at)
   }
   const itemByUid = computed(() => new Map((store.site?.items ?? []).flatMap(it => (it.uid ? [[it.uid, it] as const] : []))))
   function blockersOf(d: { items?: string[] }): Blocker[] {
@@ -101,5 +96,5 @@ export function useFindings(ctx: PaneContext) {
     if (b.ref) selectRef(b.ref, true, true)
     else gotoDrc(b.at)
   }
-  return { erc, gotoFinding, gotoErc, gotoDrc, blockersOf, gotoBlocker }
+  return { gotoFinding, gotoDrc, blockersOf, gotoBlocker }
 }

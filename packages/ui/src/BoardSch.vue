@@ -13,7 +13,7 @@ const ctx = injectPane()!
 const lock = usePlacementLock(ctx)
 const { board: store, pane } = ctx
 const selection = computed(() => ({ ...store.sel, isolate: null, isolateChoice: null, level: null }))
-const { site: board, drawing, remoteProbe, frameRef, onSchHover, onPick, onEnter } = useActions(ctx, 'sch')
+const { site: board, drawing, remoteProbe, frameRef, onSchHover, onPick, onFinding, onEnter } = useActions(ctx, 'sch')
 const state = computed(() => schematicState(drawing.value))
 const empty = ref<HTMLElement | null>(null)
 let frame = 0
@@ -45,6 +45,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
     v-model:split="pane.split"
     @hover="onSchHover"
     @pick="onPick"
+    @finding="onFinding"
     @enter="onEnter"
   />
   <div v-else-if="board" ref="empty" class="empty sch-empty" role="status">

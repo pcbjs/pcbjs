@@ -91,11 +91,12 @@ test('stale compile failures expose source context directly without a details di
     staleError: 'pcb.tsx:9:4: pair route: P endpoints must be on the same net\n  J9/1: DATA_P\n  J1/2: DATA_N\n\n> 9 |   {route(a, b)}\n    |    ^^^^^^^^^^^',
   }
   const html = await renderToString(createSSRApp({ render: () => h(ui.PcbViewer, { board: b }) }))
-  assert.match(html, /role="alert"/)
-  assert.match(html, /aria-label="Source context"/)
-  assert.match(html, /J9\/1: DATA_P/)
-  assert.match(html, /pcb\.tsx:9:4/)
-  assert.doesNotMatch(html, /<details|<summary/)
+  const alert = html.match(/<div class="stale-banner" role="alert">([\s\S]*?)<\/main>/)?.[1]
+  assert.ok(alert)
+  assert.match(alert, /aria-label="Source context"/)
+  assert.match(alert, /J9\/1: DATA_P/)
+  assert.match(alert, /pcb\.tsx:9:4/)
+  assert.doesNotMatch(alert, /<details|<summary/)
 })
 
 test('halted boards show a failed progress segment and incomplete checks instead of a clean result', async () => {
@@ -202,6 +203,7 @@ test('preview views, finding panels and selected chips never render full diagnos
   const base = { ...b.drc[0], rule: 'length-match', message: detail }
   b.drc = [
     base,
+    { ...base, id: 'drc:length-match:two', refs: ['R2/2'] },
     {
       ...base,
       id: 'drc:route-failed:test',
@@ -216,10 +218,11 @@ test('preview views, finding panels and selected chips never render full diagnos
       },
     },
   ]
-  b.erc = [{ ...base, id: 'erc:pin-type:test', rule: 'pin-type', layer: 'sch' }]
+  b.erc = [{ ...base, id: 'erc:pin-type:test', kind: 'erc', rule: 'pin-type', layer: 'sch' }]
   const render = (component, props = {}) => renderToString(createSSRApp({ render: () => h(component, { board: b, ...props }) }))
   const panel = await render(ui.FindingsList, { kinds: ['drc', 'erc'] })
-  assert.match(panel, /title="length-match"/)
+  assert.equal(panel.match(/<summary title="length-match"/g)?.length, 1)
+  assert.match(panel, /aria-label="error, length-match, R2\/2"/)
   assert.match(panel, /route-failed/)
   assert.match(panel, /pin-type/)
   assert.ok(!panel.includes(detail), 'no row, title or accessibility attribute leaks the sentence')

@@ -25,7 +25,6 @@ defineExpose({ view: (kind: 'fit' | 'top' | 'bottom' | 'iso') => canvas.value?.v
     :hover-net="store.hover.net"
     :hover-refs="boardHoverRefs"
     :finding="store.finding?.id ?? null"
-    :review="pane.tab === 'drc'"
     :frame-ref="frameRef"
     :frame-area="frameArea"
     :from-below="pane.side === 'B'"

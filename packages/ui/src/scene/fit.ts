@@ -17,6 +17,16 @@ export function fitSphere(box: THREE.Box3): { centre: THREE.Vector3; radius: num
   return box.isEmpty() ? null : { centre: box.getCenter(new THREE.Vector3()), radius: box.getSize(new THREE.Vector3()).length() / 2 }
 }
 
+/** Keep the depth buffer precise enough to separate copper, mask and ink as the orbit radius changes. */
+export function updateClipPlanes(camera: THREE.PerspectiveCamera, distance: number): void {
+  const near = Math.max(0.01, distance / 20)
+  const far = Math.max(4000, distance * 20)
+  if (camera.near === near && camera.far === far) return
+  camera.near = near
+  camera.far = far
+  camera.updateProjectionMatrix()
+}
+
 /** The camera's back, right and top unit vectors looking back along `dir`. */
 function axes(dir: THREE.Vector3, up: THREE.Vector3) {
   const back = dir.clone().normalize()

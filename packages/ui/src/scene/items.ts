@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import type { SiteData, SiteItem } from '@pcbjs/core/site-data'
 import { coveredOf, shapeOf } from '@pcbjs/core/site-shapes'
 import { toGeometry } from './geometry'
-import { flatten, hashRings, holeOf, runJob, type GeoJob, type GeoResult } from '@pcbjs/export/internal/scene/geometry'
+import { barrelGeometry, flatten, hashRings, holeOf, runJob, visibleRings, type GeoJob, type GeoResult } from '@pcbjs/export/internal/scene/geometry'
 import { MASK_FLARE, sliceOf, type MaskInfo, type Slice } from '@pcbjs/export/internal/scene/stack'
 import { ringsArea } from './intensity'
 import { ItemPicker } from '@pcbjs/export/internal/scene/merge'
@@ -67,57 +67,14 @@ export class GeometryCache {
     return this.barrel
   }
   /** an open tube along a hole ring in board mm, from z = 0 to z = 1, cached by the ring */
-  tube(ring: [number, number][]): THREE.BufferGeometry {
-    const key = `t:${hashRings(flatten([ring]))}`
+  tube(ring: Ring, outline: Ring[] = []): THREE.BufferGeometry {
+    const key = `t:${hashRings(flatten([ring]))}:${hashRings(flatten(outline))}`
     const hit = this.get(key)
     if (hit) return hit
-    const n = ring.length,
-      pos = new Float32Array(n * 6 * 3),
-      nor = new Float32Array(n * 6 * 3)
-    let cx = 0,
-      cy = 0
-    for (const [x, y] of ring) {
-      cx += x / n
-      cy += -y / n
-    }
-    let k = 0
-    for (let i = 0; i < n; i++) {
-      const a = ring[i],
-        b = ring[(i + 1) % n]
-      const ax = a[0],
-        ay = -a[1],
-        bx = b[0],
-        by = -b[1]
-      // the face looks into the hole, toward its centre
-      let nx = -(by - ay),
-        ny = bx - ax
-      const l = Math.hypot(nx, ny) || 1
-      nx /= l
-      ny /= l
-      if (nx * (cx - (ax + bx) / 2) + ny * (cy - (ay + by) / 2) < 0) {
-        nx = -nx
-        ny = -ny
-      }
-      for (const [x, y, z] of [
-        [ax, ay, 0],
-        [bx, by, 0],
-        [bx, by, 1],
-        [ax, ay, 0],
-        [bx, by, 1],
-        [ax, ay, 1],
-      ]) {
-        pos[k] = x
-        pos[k + 1] = y
-        pos[k + 2] = z
-        nor[k] = nx
-        nor[k + 1] = ny
-        nor[k + 2] = 0
-        k += 3
-      }
-    }
+    const { position, normal } = barrelGeometry(ring, outline)
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+    g.setAttribute('position', new THREE.BufferAttribute(position, 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
     g.computeBoundingSphere()
     this.put(key, g)
     return g
@@ -256,7 +213,8 @@ export function buildItems(b: SiteData, slices: Map<string, Slice>, mask: MaskIn
   }
   let barrels: Instances<ItemInfo> | null = null
   for (const it of b.items ?? []) {
-    const rings = shapeOf(b, it.id)
+    const raw = shapeOf(b, it.id)
+    const rings = visibleRings(b, it, raw)
     const shown = it.layers.filter(l => sliceOf(l, slices, mask.thickness))
     if (!shown.length && !it.drill) continue
     const info = {
@@ -286,13 +244,14 @@ export function buildItems(b: SiteData, slices: Map<string, Slice>, mask: MaskIn
           net.rank.push(RANK[it.kind] ?? 9)
           net.rings.push(...rings)
           net.pour ||= pour
-          if (it.drill && rings[1]) net.drills.push(rings[1])
+          if (it.drill && raw[1]) net.drills.push(raw[1])
           if (pour) net.info.kind = 'zone'
           push(members, it.id, { info: { ...own, under: net.info }, batch: bt, rings, mesh: null })
         } else piece(bt, own, unitKey, () => ({ kind: 'unit', key: unitKey, rings: flat }), pour ? 2 : 0)
         // the mask skin over outer copper covers the part the site data gives as `covered`
         const side = layer === 'F.Cu' ? 'F' : layer === 'B.Cu' ? 'B' : null
-        const part = side ? coveredOf(b, it.id, side) : undefined
+        const covered = side ? coveredOf(b, it.id, side) : undefined
+        const part = covered ? visibleRings(b, it, covered) : undefined
         if (!side || (part && !part.length)) continue
         if (net) {
           net.skins.push(...(part ?? rings))
@@ -306,15 +265,15 @@ export function buildItems(b: SiteData, slices: Map<string, Slice>, mask: MaskIn
     }
     // the plating of a hole through the copper layers it joins; an NPTH hole has no copper and no barrel
     const cu = it.layers.filter(l => slices.has(l))
-    const hole = it.drill && cu.length > 1 ? holeOf(rings, it.drill) : null
+    const hole = it.drill && cu.length > 1 ? holeOf(raw, it.drill) : null
     if (!hole) continue
     const z0 = Math.min(...cu.map(l => slices.get(l)!.z0)),
       z1 = Math.max(...cu.map(l => slices.get(l)!.z1))
     const own = { ...info, layer: cu.join(' to ') }
     // a round hole is a copy of the shared cylinder scaled to the drill, a slot a tube along its own ring in a batch of the slots
-    if (hole.slot) {
+    if (hole.slot || it.castellated) {
       const bt = batchOf('barrels', mats.barrel, { z: z0, scale: z1 - z0, order: 0 })
-      bt.fill(bt.add(own), cache.tube(hole.ring))
+      bt.fill(bt.add(own), cache.tube(hole.ring, it.castellated ? b.outline : []))
       push(pieces, it.id, bt)
       continue
     }

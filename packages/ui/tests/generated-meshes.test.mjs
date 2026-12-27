@@ -92,6 +92,13 @@ test('referenceGroup retains surface PBR and sidedness beneath reference tint/op
   assert.equal(mat.side, DoubleSide)
   assert.deepEqual(mat.emissive.toArray(), [0.1, 0.2, 0.3])
   assert.equal(mat.opacity, 0.35)
+  const mounted = await referenceGroup({ ...ref, part: 'U3', opacity: 1 }, 'test:material-reference')
+  assert.ok(near(mounted.children[0].material.color.toArray(), model.meshes[0].color, 1e-5))
+  assert.equal(mat.transparent, true)
+  assert.equal(mat.depthWrite, false)
+  const solid = await referenceGroup({ ...ref, opacity: 1 }, 'test:material-reference')
+  assert.equal(solid.children[0].material.transparent, false)
+  assert.equal(solid.children[0].material.depthWrite, true)
   assert.equal(mat.alphaTest, 0, 'reference opacity does not trigger the source mask cutoff')
 })
 

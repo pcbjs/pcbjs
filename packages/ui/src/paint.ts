@@ -1,6 +1,6 @@
 // What every view draws for a selection, a hover, an isolation and an edit, as one value, and the one copy of the hover glue that turns
 // what is under the pointer into what a click would select. paintOf is pure; the selection rule itself stays in ./selection.
-import { computed, onBeforeUnmount, watch, type ComputedRef } from 'vue'
+import { computed, onBeforeUnmount, toRaw, watch, type ComputedRef } from 'vue'
 import { NONE, type Stale } from './live'
 import { netRoles } from './routes'
 import { clickTarget, drawnOf, hoverOf, type Drawn, type Hit, type IsolationView, type Ref, type Selection, type Site } from './selection'
@@ -103,20 +103,23 @@ export interface HoverView {
   sel: () => Selection
   /** cmd or ctrl held */
   deep: () => boolean
+  /** a finding under the pointer takes precedence over board geometry */
+  finding?: () => string | null
   /** where the view puts what the pointer is on */
   hover: { item: HoverTarget | null }
 }
 /** What a click would select under the pointer, with cmd or ctrl held what a deep-select would; the other views and viewers light it as the hover, nothing more. `on` hears it as it changes and null as the view goes. */
 export function useHover(view: HoverView, on?: (h: HoverTarget | null) => void): ComputedRef<Ref | null> {
   const target = computed(() => clickTarget(view.sel(), view.site(), view.hit(), view.deep()))
-  watch(target, t => {
-    const h = t ? hoverOf(view.site(), t) : null
-    view.hover.item = h
+  let lastHover: HoverTarget | null = null
+  function publish(h: HoverTarget | null) {
+    if (h || (lastHover && toRaw(view.hover.item) === lastHover)) view.hover.item = h
+    lastHover = h
     on?.(h)
+  }
+  watch([target, () => view.finding?.() ?? null], ([t, finding]) => {
+    publish(finding ? { refs: [finding], ids: [], net: null } : t ? hoverOf(view.site(), t) : null)
   })
-  onBeforeUnmount(() => {
-    view.hover.item = null
-    on?.(null)
-  })
+  onBeforeUnmount(() => publish(null))
   return target
 }

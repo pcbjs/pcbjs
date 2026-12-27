@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { displayRef } from './refs'
 import Bubble from './Bubble.vue'
+import VisibilityTools from './VisibilityTools.vue'
 // every length here is in mm, the unit of the view box
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import type { SiteData } from '@pcbjs/core/site-data'
@@ -42,7 +43,7 @@ import {
   RATS,
   ratsWidth,
   ratsZoom,
-  shownLines,
+  lineLabels,
   type FindingNote,
 } from './finding-marks'
 
@@ -66,8 +67,6 @@ const props = defineProps<{
   hoverRefs?: readonly string[]
   /** the finding in focus, ringed */
   finding?: string | null
-  /** the DRC tab is open: every ratsnest line shows its label */
-  review?: boolean
   /** a part to frame at once, as ?select= asks */
   frameRef?: string | null
   /** an area to frame in board mm, x, y, width and height, when no part is framed */
@@ -143,20 +142,21 @@ const hatchId = (layer: string) => `ko-${uid}-${keepoutLayers.value.indexOf(laye
 const keepouts = computed(() =>
   (props.board.keepouts ?? []).flatMap((k, i) => {
     const d = k.outline.map(r => 'M' + r.map(p => p.join(' ')).join('L') + 'Z').join('')
-    const forbids = [k.tracks && 'tracks', k.vias && 'vias', k.pours && 'pours'].filter(Boolean).join(', ')
+    const copper = [k.tracks && 'tracks', k.vias && 'vias', k.pours && 'pours'].filter(Boolean).join(', ')
+    const faces = [k.noThroughHoleLeads && 'no through-hole leads', k.maxHeight !== undefined && `max height ${k.maxHeight} mm`].filter(Boolean)
     return k.layers.map(layer => ({
       key: `${i}:${layer}`,
       layer,
       d,
       color: muted(layerColor.value.get(layer) ?? '#8a8f98'),
-      title: `keepout on ${layer}${k.ref ? ` of ${k.ref}` : ''}: no ${forbids || 'copper'}`,
+      title: [`Keepout on ${layer}${k.ref ? ` of ${k.ref}` : ''}`, copper && `no ${copper}`, ...(layer === 'F.Cu' || layer === 'B.Cu' ? faces : [])].filter(Boolean).join(' · '),
     }))
   }),
 )
 // a finding whose evidence is a ratsnest line or a failed leg is drawn as that line, labelled at its middle; the rest are dots
-const findLines = computed(() => findingLines(props.board))
+const findLines = computed(() => (prefs.drc === false ? [] : findingLines(props.board)))
 const ratsFound = computed(() => new Set(findLines.value.flatMap(l => (l.rats === null ? [] : [l.rats]))))
-const notes = computed(() => findingNotes(props.board, findLines.value))
+const notes = computed(() => findingNotes(props.board, findLines.value).filter(n => prefs[n.check] !== false))
 const isStale = (id: string) => !!id && !!props.stale?.findings.has(id)
 const isOut = (id: string) => !!props.iso && !(id && props.iso.findings.has(id))
 // the dots as one layer: a path per look, each dot a zero-length stroke with a round cap, a short diagonal with a square one for a diamond,
@@ -182,7 +182,7 @@ const dotsOn = computed(() => {
   const out: { key: string; cls: string[]; d: string }[] = []
   dots.value.forEach((n, i) => {
     const focus = !!n.id && n.id === props.finding
-    if (focus || i === dotHover.value) out.push({ key: n.key, cls: [n.severity, dotShape(n), focus ? 'focus' : 'on'], d: dotD(n) })
+    if (focus || i === dotHover.value || sharedHoveredFindings.value.has(n.id)) out.push({ key: n.key, cls: [n.severity, dotShape(n), focus ? 'focus' : 'on'], d: dotD(n) })
   })
   return out
 })
@@ -195,14 +195,32 @@ function dotAt(e: { clientX: number; clientY: number }): number | null {
   const [x, y] = toView(e)
   return dotUnder(dotXY.value, [x, y], DOT.hit * px.value)
 }
-// a line's label shows in the DRC tab, else only on the line hovered, or the one holding the focused or selected finding
+// Only a hovered or selected finding gets a label.
 const hoverLine = ref<number | null>(null)
+const hoverFinding = ref<string | null>(null)
+const sharedHoveredFindings = computed(
+  () =>
+    new Set(
+      [...(store.hover.item?.refs ?? []), ...(store.remote?.board === props.board.name ? (store.remote.hover?.refs ?? []) : [])].filter(
+        id => id.startsWith('drc:') || id.startsWith('erc:'),
+      ),
+    ),
+)
+const selectedFindings = computed(() => new Set([props.finding ?? '', ...props.sel.refs, ...sharedHoveredFindings.value]))
+const dotLabels = computed(() => dots.value.filter((n, i) => i !== dotHover.value && selectedFindings.value.has(n.id)))
+const labelledLines = computed(() => findLines.value.map((l, i) => lineLabels(l, selectedFindings.value, hoverLine.value === i).filter(d => !isOut(d.id))))
 // the ratsnest widths for this zoom: plain, carrying a finding, focused
 const ratsVars = computed(() => {
   const z = ratsZoom(1 / px.value, Math.max(props.board.viewBox[2], props.board.viewBox[3]), Math.min(size.value.w || 800, size.value.h || 600))
-  return { '--rw': ratsWidth('plain', z) + 'px', '--rf': ratsWidth('finding', z) + 'px', '--rx': ratsWidth('focus', z) + 'px', '--rh': RATS.hit + 'px' }
+  return {
+    '--rw': ratsWidth('plain', z) + 'px',
+    '--rf': ratsWidth('finding', z) + 'px',
+    '--rx': ratsWidth('focus', z) + 'px',
+    '--rh': RATS.hit + 'px',
+    '--rats-alpha': RATS.opacity.plain,
+    '--finding-alpha': RATS.opacity.finding,
+  }
 })
-const shown = computed(() => shownLines(findLines.value, { review: !!props.review, hover: hoverLine.value, ids: new Set([props.finding ?? '', ...props.sel.refs]) }))
 /** A label in screen px from its left end: the icon, then the text in 11 px mono, about 6.6 px a character. */
 const labelRow = (d: { rule: string; net?: string; refs?: string[] }) => {
   const l = labelOf(d)
@@ -214,9 +232,9 @@ const labelAt = (l: { from: [number, number]; to: [number, number] }, k: number,
     y = (l.from[1] + l.to[1]) / 2 - px.value * (5 + 13 * (n - 1 - k))
   return `translate(${x} ${y})${props.mirror ? ' scale(-1 1)' : ''}`
 }
-const lineClass = (l: { findings: { id?: string }[]; severity: string }) => {
+const lineClass = (l: { findings: { id?: string }[]; severity: string }, i: number) => {
   const ids = l.findings.map(d => d.id ?? '')
-  return [l.severity, { stale: ids.every(isStale), focus: !!props.finding && ids.includes(props.finding), 'iso-out': ids.every(isOut) }]
+  return [l.severity, { stale: ids.every(isStale), focus: labelledLines.value[i].length > 0, 'iso-out': ids.every(isOut) }]
 }
 
 function fit(animate = true) {
@@ -386,7 +404,7 @@ function syncFocus() {
     const side = Math.max(f.r * 4, 6)
     const at = shownAt(f.at)
     animateTo(fitBox([at[0] - side / 2, at[1] - side / 2, side, side]))
-    if (f.pulse) pulse.value = { at: f.at, n: f.n }
+    if (f.pulse) pulse.value = { at: f.at, n: f.n, check: finding ? (store.sel.finding?.startsWith('erc:') ? 'erc' : 'drc') : null }
   }
   focusN = f?.n
 }
@@ -421,7 +439,7 @@ const hitOf = (el: SVGElement | null, at: [number, number] | null): Hit | null =
   el ? { kind: kindOf(el), id: el.dataset.id ? +el.dataset.id : null, ref: el.dataset.ref ?? null, net: el.dataset.net ?? null, pad: el.dataset.pad ?? null, at } : null
 // the schematic marks this view's hover as its probe
 const hoverRef = useHover(
-  { hit: () => hitOf(hoverEl.value, cursor.value), site: () => props.board, sel: () => props.sel, deep: () => prefs.deep, hover: store.hover },
+  { hit: () => hitOf(hoverEl.value, cursor.value), site: () => props.board, sel: () => props.sel, deep: () => prefs.deep, finding: () => hoverFinding.value, hover: store.hover },
   h => (store.probe = h),
 )
 const hoverInfo = computed(() => {
@@ -469,6 +487,7 @@ function toolHit(e: PointerEvent): ToolHit {
   return { id: el?.dataset.id ? +el.dataset.id : null, ref: el?.dataset.ref ?? null }
 }
 function onDown(e: PointerEvent) {
+  if (e.button === 0 && !(e.target as Element).closest('[data-tool], [data-handle]') && findingAt(e)) return press(e)
   if (/\/pt:\d+$/.test(store.sel.anchor ?? '') && tl.down(e, toolHit(e))) return
   if (e.pointerType === 'touch' && as.on.value) return press(e)
   if (!as.down(e) && !tl.down(e, toolHit(e))) press(e)
@@ -504,6 +523,8 @@ function onMove(e: PointerEvent) {
   }
   if (pan(e)) {
     hoverEl.value = null
+    hoverLine.value = null
+    hoverFinding.value = null
     dotHover.value = null
     return
   }
@@ -525,30 +546,33 @@ function hoverNow() {
   dotTipAt.value = dot !== null && r ? [e.clientX - r.left, e.clientY - r.top] : null
   if (dot !== null) {
     hoverLine.value = null
+    hoverFinding.value = dots.value[dot].id
     hoverEl.value = null
     return
   }
   const under = document.elementsFromPoint(e.clientX, e.clientY)
-  hoverLine.value = lineAt(e, under)
-  const el = hit(e, under)
+  hoverLine.value = lineAt(under)
+  hoverFinding.value = findingElAt(under)
+  const el = hoverFinding.value ? null : hit(e, under)
   if (el !== hoverEl.value) hoverEl.value = el
 }
 function onUp(e: PointerEvent) {
   const t = tl.up()
   if (t === 'drag') return
   if (t !== 'click' && !release()) return
+  if (!pointerInside(host.value, e)) return
+  const f = findingAt(e)
+  if (f) return emit('finding', f, modsOf(e))
   if (e.pointerType === 'touch' && as.on.value) {
     as.move(e, boardAt(e))
     if (as.down(e)) return
   }
-  if (!pointerInside(host.value, e)) return
-  const f = findingAt(e)
-  if (f) emit('finding', f, modsOf(e))
-  else emit('pick', hitOf(hit(e), boardAt(e)), modsOf(e))
+  emit('pick', hitOf(hit(e), boardAt(e)), modsOf(e))
 }
 /** The finding line under the pointer, by its index. */
-function lineAt(e: { clientX: number; clientY: number }, under = document.elementsFromPoint(e.clientX, e.clientY)): number | null {
+function lineAt(under: Element[]): number | null {
   for (const t of under) {
+    if (t.closest('.drc-lines .label')) return null
     const el = t.closest('[data-line]') as SVGElement | null
     if (el && svg.value?.contains(el)) return Number(el.dataset.line)
   }
@@ -558,13 +582,17 @@ function lineAt(e: { clientX: number; clientY: number }, under = document.elemen
 function findingAt(e: { clientX: number; clientY: number }): string | null {
   const dot = dotAt(e)
   if (dot !== null) return dots.value[dot].id || null
-  for (const t of document.elementsFromPoint(e.clientX, e.clientY)) {
+  return findingElAt(document.elementsFromPoint(e.clientX, e.clientY))
+}
+function findingElAt(under: Element[]): string | null {
+  for (const t of under) {
     const el = t.closest('[data-finding]') as SVGElement | null
     if (el && svg.value?.contains(el) && el.dataset.finding) return el.dataset.finding
   }
   return null
 }
 function onDouble(e: MouseEvent) {
+  if (findingAt(e)) return
   emit('enter', hitOf(hit(e), boardAt(e)))
 }
 function onLeave() {
@@ -572,10 +600,13 @@ function onLeave() {
   pending = null
   dotHover.value = null
   hoverLine.value = null
+  hoverFinding.value = null
   hoverEl.value = null
   cursor.value = null
   dotTipAt.value = null
 }
+
+watch(() => [prefs.drc, prefs.erc, prefs.parts, keyOfSite(props.board), props.board.drc, props.board.erc, props.iso], onLeave)
 
 const visibleLayers = () => new Set(props.board.layers.filter(l => !props.hidden.has(l.id)).map(l => l.id))
 // what this view draws for the selection, the hover, the isolation and the edit
@@ -665,7 +696,7 @@ onMounted(() =>
 )
 
 // the DRC pulse: one ring that grows and fades, drawn with SMIL so it restarts for every click
-const pulse = ref<{ at: [number, number]; n: number } | null>(null)
+const pulse = ref<{ at: [number, number]; n: number; check: 'drc' | 'erc' | null } | null>(null)
 let pulseTimer = 0
 watch(pulse, p => {
   if (!p) return
@@ -699,7 +730,7 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
       :viewBox="vbStr"
       preserveAspectRatio="xMidYMid meet"
       xmlns="http://www.w3.org/2000/svg"
-      :class="{ picking: !!hoverRef }"
+      :class="{ picking: !!hoverRef, 'hide-parts': prefs.parts === false }"
       @wheel.prevent="onWheel"
       @pointerdown="onDown"
       @pointermove="onMove"
@@ -786,17 +817,13 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
           </template>
         </g>
         <g v-if="findLines.length" class="drc-lines" :style="ratsVars">
-          <g v-for="(l, i) in findLines" :key="i" :class="lineClass(l)" :data-finding="l.findings[0].id" :data-line="i">
+          <g v-for="(l, i) in findLines" :key="i" :class="lineClass(l, i)" :data-finding="l.findings[0].id" :data-line="i">
             <line class="hit" :x1="l.from[0]" :y1="l.from[1]" :x2="l.to[0]" :y2="l.to[1]" />
             <line :x1="l.from[0]" :y1="l.from[1]" :x2="l.to[0]" :y2="l.to[1]" />
-            <template v-if="shown.has(i)">
-              <g v-for="(d, k) in l.findings" :key="k" class="label" :data-finding="d.id" :class="d.severity" :transform="labelAt(l, k, l.findings.length)">
-                <path v-if="labelRow(d).broken" class="broken" :d="BROKEN_ICON" :transform="`translate(${labelRow(d).start * px} ${-10 * px}) scale(${px})`" />
-                <text :x="(labelRow(d).start + labelRow(d).icon) * px" :font-size="px * 11">{{ labelRow(d).text }}</text>
-                <title>{{ dotTitle(d) }}</title>
-              </g>
-            </template>
-            <title>{{ [...new Set(l.findings.map(dotTitle))].join('\n') }}</title>
+            <g v-for="(d, k) in labelledLines[i]" :key="d.id" class="label" :data-finding="d.id" :class="d.severity" :transform="labelAt(l, k, labelledLines[i].length)">
+              <path v-if="labelRow(d).broken" class="broken" :d="BROKEN_ICON" :transform="`translate(${labelRow(d).start * px} ${-10 * px}) scale(${px})`" />
+              <text :x="(labelRow(d).start + labelRow(d).icon) * px" :font-size="px * 11">{{ labelRow(d).text }}</text>
+            </g>
           </g>
         </g>
         <g v-if="dots.length" class="drc dots">
@@ -807,6 +834,21 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
             <path class="rim" :class="g.cls" :d="g.d" />
             <path :class="g.cls" :d="g.d" />
           </template>
+        </g>
+        <g v-if="dotLabels.length" class="drc-lines">
+          <text
+            v-for="n in dotLabels"
+            :key="n.key"
+            class="label"
+            :class="n.severity"
+            :data-finding="n.id"
+            :transform="`translate(${n.at[0]} ${n.at[1]})${mirror ? ' scale(-1 1)' : ''}`"
+            :x="px * 8"
+            :y="-px * 7"
+            :font-size="px * 11"
+          >
+            {{ n.text }}
+          </text>
         </g>
 
         <g v-if="tl.ring.value" class="tool-ring">
@@ -859,7 +901,7 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
           </g>
           <circle v-if="as.hover.value" class="dot-hover" :class="{ off: !as.hover.value.ok }" :cx="as.hover.value.at[0]" :cy="as.hover.value.at[1]" :r="px * 4.5" />
         </g>
-        <circle v-if="pulse" :key="pulse.n" class="pulse" :cx="pulse.at[0]" :cy="pulse.at[1]" :r="px * 6">
+        <circle v-if="pulse && (!pulse.check || prefs[pulse.check] !== false)" :key="pulse.n" class="pulse" :cx="pulse.at[0]" :cy="pulse.at[1]" :r="px * 6">
           <animate attributeName="r" :values="`${px * 6};${px * 40}`" dur="0.6s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" :keySplines="EASE_OUT_SPLINE" />
           <animate
             attributeName="stroke-opacity"
@@ -895,6 +937,7 @@ const EASE_OUT_SPLINE = EASE_OUT_CSS.replace(/^cubic-bezier\((.*)\)$/, '$1').rep
           <circle cx="13" cy="12" r="1.5" />
         </svg>
       </button>
+      <VisibilityTools :ctx="ctx" />
       <button class="icon" :class="{ on: side === 'F' }" :aria-pressed="side === 'F'" title="Front side on top" aria-label="Front on top" @click="emit('update:side', 'F')">
         <svg viewBox="0 0 16 16">
           <rect x="3" y="7" width="10" height="6" rx="1" />

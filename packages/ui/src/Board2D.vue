@@ -23,7 +23,6 @@ const { site: board, frameRef, frameArea, boardHoverRefs, onPick, onFinding, onE
     :hover-net="store.hover.net"
     :hover-refs="boardHoverRefs"
     :finding="store.finding?.id ?? null"
-    :review="pane.tab === 'drc'"
     :focus="pane.focus"
     :beside="beside"
     v-model:side="pane.side"

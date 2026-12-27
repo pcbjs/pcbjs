@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { fitDistance, stackBox } from '../src/scene/fit.ts'
-import { StackFit, poseOf, positionOf } from '../src/scene/stack-fit.ts'
+import { Orbit, viewRotation } from '../src/scene/orbit.ts'
+import { StackFit } from '../src/scene/stack-fit.ts'
 
 // offsets() of scene/explode.ts, whose extensionless import node cannot load
 const offsets = (order, sep) => new Map(order.map((n, i) => [n, (i - 4) * sep]))
@@ -40,15 +41,20 @@ test('explode on frames the stack at its target gap, explode off the assembled b
 })
 
 test('the fit lands with the separation: halfway there, halfway framed', () => {
-  const from = poseOf(new THREE.Vector3(0, 0, 0), new THREE.Vector3(30, -30, 30))
-  const to = poseOf(new THREE.Vector3(0, 0, 16), new THREE.Vector3(60, -60, 76))
+  const camera = new THREE.PerspectiveCamera()
+  const controls = new Orbit(camera)
+  camera.quaternion.copy(viewRotation(new THREE.Vector3(1, -1, 1)))
+  const from = { target: new THREE.Vector3(), r: Math.sqrt(3) * 30 }
+  const to = { target: new THREE.Vector3(0, 0, 16), r: Math.sqrt(3) * 60 }
   const fit = new StackFit()
   assert.ok(fit.start(from, to, 0, 4))
   const mid = fit.at(2)
   near(mid.target.z, 8)
   near(mid.r, (from.r + to.r) / 2)
   const end = fit.at(4)
-  assert.ok(positionOf(end).distanceTo(new THREE.Vector3(60, -60, 76)) < 1e-9)
+  controls.target.copy(end.target)
+  controls.place(end.r)
+  assert.ok(camera.position.distanceTo(new THREE.Vector3(60, -60, 76)) < 1e-9)
   assert.equal(fit.active, false)
   assert.equal(fit.start(from, to, 4, 4), false, 'no separation change, nothing to follow')
 })

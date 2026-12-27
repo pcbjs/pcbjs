@@ -15,10 +15,12 @@ Editing requires a writable session and an eligible, unlocked source node. `lock
 
 | Context | Input | Result |
 | --- | --- | --- |
-| 2D/schematic | wheel | zoom about the cursor; keyboard +/- zoom about the view center |
+| 2D/schematic/3D | wheel | zoom about the cursor |
+| 2D/schematic/3D | keyboard +/- | zoom about the view centre |
 | 2D/schematic | left drag over 3 px after assist/edit declines | pan; a stationary press selects |
-| 3D | left drag on background | orbit; an eligible active edit takes priority |
-| 3D | middle drag or wheel; right drag | camera dolly; pan, using OrbitControls defaults |
+| 3D | left drag or one-finger drag | orbit around the surface hit at press, falling back to the current orbit centre on empty space. Eligible edits take priority |
+| 3D | middle drag | zoom toward or away from the orbit centre |
+| 3D | right drag or Shift + left drag | pan in the current screen plane |
 | 2D/schematic/3D | two-finger pinch and drag | zoom and pan about the finger midpoint, including gestures begun on preview controls or diagnostic labels; never zoom the page |
 | all views | F; view buttons or V | fit board/sheet; change view |
 | movement/control points | Shift drag; Cmd/Ctrl drag | free of snapping; dominant-axis constraint |

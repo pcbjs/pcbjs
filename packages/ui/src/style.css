@@ -504,66 +504,6 @@ button.pill:hover {
   text-align: center;
 }
 
-.drcrow {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  text-align: left;
-  padding: 8px;
-  margin-bottom: 4px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: none;
-}
-.drcrow:hover {
-  background: var(--hover);
-  border-color: var(--line-strong);
-}
-.drcrow.on {
-  border-color: var(--accent);
-}
-/* named by the last edit: it may go or change once the checks run again */
-.drcrow.stale {
-  opacity: 0.5;
-}
-.drcrow .line1 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-/* an unconnected finding reads as the views label its ratsnest line: the broken-connection icon and the net */
-.drcrow .rule.broken-net {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--drc-warn);
-}
-.drcrow .rule.broken-net.err {
-  color: var(--drc-err);
-}
-.drcrow .rule.broken-net.info {
-  color: var(--drc-info);
-}
-.drcrow .rule.broken-net svg {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.drcrow .rule {
-  font-family: var(--mono);
-}
-.drcrow .at,
-.drcrow .refs {
-  font-family: var(--mono);
-  color: var(--dim);
-  font-size: 11px;
-}
-
 .bomrow {
   padding: 8px;
   border-bottom: 1px solid var(--line);
@@ -1221,6 +1161,11 @@ tr.on {
   opacity: 0.6;
 }
 /* zone fills read as a subdued plane in both themes, pads and tracks over them stay at full strength */
+.board-svg.hide-parts [data-mounted-part],
+.board-svg.hide-parts .layer:is([data-kind="fab"], [data-kind="courtyard"]),
+.board-svg.hide-parts .layer[data-layer$=".SilkS"] [data-ref]:is([data-kind="graphic"], [data-kind="text"]) {
+  display: none;
+}
 .board-svg g.layer [data-kind="zone"] {
   opacity: 0.35;
 }
@@ -1344,7 +1289,7 @@ tr.on {
 }
 .board-svg .ratsnest line {
   stroke: var(--rats);
-  opacity: 0.75;
+  opacity: var(--rats-alpha);
 }
 /* a ratsnest line is picked by its net, on a wider invisible stroke */
 .board-svg .ratsnest line.hit {
@@ -1467,25 +1412,30 @@ tr.on {
 .board-svg .drc .stale {
   pointer-events: none;
 }
+:is(.board-svg, .sch-svg) .drc-lines {
+  --c: var(--drc-warn);
+}
 .board-svg .drc-lines > g {
   --c: var(--drc-warn);
-  --w: var(--rf, 1.8px);
+  --w: var(--rf, 0.85px);
 }
 .board-svg .drc-lines > g.focus {
-  --w: var(--rx, 2.4px);
+  --w: var(--rx, 1.7px);
 }
 .board-svg .drc-lines line {
   stroke: var(--c);
-  opacity: 0.9;
+  opacity: var(--finding-alpha);
+  pointer-events: none;
 }
-.board-svg .drc-lines .error {
+:is(.board-svg, .sch-svg) .drc-lines .error {
   --c: var(--drc-err);
 }
-.board-svg .drc-lines .info {
+:is(.board-svg, .sch-svg) .drc-lines .info {
   --c: var(--drc-info);
 }
 /* the solid line under the dashes at the drawn width, at least --rh, RATS.hit, unseen, so a pointer between two dashes lands on it */
 .board-svg .drc-lines line.hit {
+  pointer-events: stroke;
   stroke: transparent;
   stroke-width: max(var(--w), var(--rh, 6px));
   vector-effect: non-scaling-stroke;
@@ -1501,7 +1451,7 @@ tr.on {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.board-svg .drc-lines text {
+:is(.board-svg, .sch-svg) .drc-lines text {
   fill: var(--c);
   font-family: var(--mono);
   paint-order: stroke;
@@ -1510,8 +1460,19 @@ tr.on {
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
 }
+.sch-svg .drc circle.hit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: fill;
+}
+:is(.board-svg, .sch-svg) .drc-lines [data-finding] {
+  cursor: pointer;
+}
 .board-svg .drc-lines .stale {
   opacity: 0.3;
+  pointer-events: none;
+}
+.board-svg .drc-lines .stale line.hit {
   pointer-events: none;
 }
 :is(.board-svg, .sch-svg) .pulse {
@@ -2120,28 +2081,6 @@ tr.on {
   font: 12px/1.5 var(--mono);
   white-space: pre;
   overflow: auto;
-}
-.drcrow.route-failed {
-  cursor: pointer;
-}
-.drcrow .ends,
-.drcrow .blockers {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  font-size: 12px;
-}
-.drcrow .ends button.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-family: var(--mono);
-  color: var(--accent);
-  text-align: left;
-}
-.drcrow .ends button.link:hover {
-  text-decoration: underline;
 }
 .kv dd.bad {
   color: var(--err);

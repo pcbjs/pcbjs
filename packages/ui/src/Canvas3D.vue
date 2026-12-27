@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { displayRef } from './refs'
 import Bubble from './Bubble.vue'
+import VisibilityTools from './VisibilityTools.vue'
 // The 3D view: the renderer, the camera and its controls, the frame loop, the DOM overlays and the binding of the props to a Paint. The
 // board itself is ./scene/board-scene; one three.js unit is a millimetre, board (x, y) is three (x, -y), z up.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { Orbit, viewRotation } from './scene/orbit'
 import { usePinch } from './touch'
 import { pointerInside, usePointer } from './pointer'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -35,8 +36,8 @@ import { FOCUS_DIR, ISO_DIR, SUN, UNDER } from './scene/lights'
 const FOCUS_BELOW: [number, number, number] = [FOCUS_DIR[0], -FOCUS_DIR[1], -FOCUS_DIR[2]]
 import { Spring } from './scene/motion'
 import { Grid } from './scene/grid'
-import { fitBeside, fitDistance, fitSphere } from './scene/fit'
-import { StackFit, poseOf, positionOf } from './scene/stack-fit'
+import { fitBeside, fitDistance, fitSphere, updateClipPlanes } from './scene/fit'
+import { StackFit } from './scene/stack-fit'
 import { gridStep } from './grid'
 import { routeHover } from './routes'
 import { setPainted, setReady } from './ready'
@@ -44,7 +45,6 @@ import type { Stack } from './indicators'
 import { changedFacets } from './scene/remake'
 import { endIds, endLines, endMarks3d, endsOf, litEnd, nearestEnd, pickEnd } from './ends'
 import { onPlane, useTools3d } from './tools3d'
-import type { ToolHit } from './gesture'
 import { ToolLayer, type ToolColors } from './scene/tools'
 import { toolHitOf } from './scene/pick'
 import { BoardScene, type ScenePick } from './scene/board-scene'
@@ -61,9 +61,8 @@ import {
   findingDots,
   findingLines,
   findingNotes,
-  noteShown,
   ratsZoom,
-  shownLines,
+  lineLabels,
   spread,
   type FindingNote,
   type LabelBox,
@@ -98,8 +97,6 @@ const props = withDefaults(
     stale?: Stale
     /** the finding in focus, ringed */
     finding?: string | null
-    /** the DRC tab is open: every ratsnest line shows its label */
-    review?: boolean
   }>(),
   { fade: undefined, explode: undefined, separation: undefined },
 )
@@ -135,28 +132,48 @@ const endMarks = computed(() => {
   return endMarks3d(e, { F: pcb.slices.get('F.Cu')?.z1 ?? props.board.thickness, B: pcb.slices.get('B.Cu')?.z0 ?? 0 })
 })
 // the findings: one drawn as a ratsnest line or failed leg carries its label at the line's middle, every other one is a dot at its spot
-const findLines = computed(() => findingLines(props.board))
+const allLines = computed(() => findingLines(props.board))
+const findLines = computed(() => (page.drc === false ? [] : allLines.value))
 const isStale = (id: string) => !!id && !!props.stale?.findings.has(id)
 const isShown = (id: string) => !props.iso || (!!id && props.iso.findings.has(id))
-const notes = computed(() => findingNotes(props.board, findLines.value).filter(n => isShown(n.id)))
-// a line's label shows in the DRC tab, else only on the line hovered, or the one holding the focused or selected finding
+const notes = computed(() => findingNotes(props.board, allLines.value).filter(n => isShown(n.id)))
 const hoverLine = ref<number | null>(null)
-const labelLines = computed(() => shownLines(findLines.value, { review: !!props.review, hover: hoverLine.value, ids: new Set([props.finding ?? '', ...props.sel.refs]) }))
-// the labels of the lines shown; the dots carry no label, their tooltip names the one under the pointer
-const visibleNotes = computed(() => notes.value.filter(n => n.line !== null && noteShown(n, labelLines.value)))
-const dotNotes = computed(() => findingDots(notes.value))
+const hoverFinding = ref<string | null>(null)
+const sharedHoveredFindings = computed(
+  () =>
+    new Set(
+      [...(viewer.hover.item?.refs ?? []), ...(viewer.remote?.board === props.board.name ? (viewer.remote.hover?.refs ?? []) : [])].filter(
+        id => id.startsWith('drc:') || id.startsWith('erc:'),
+      ),
+    ),
+)
+const selectedFindings = computed(() => new Set([props.finding ?? '', ...props.sel.refs, ...sharedHoveredFindings.value]))
+const labelled = computed(() => findLines.value.flatMap((line, i) => lineLabels(line, selectedFindings.value, hoverLine.value === i)))
 const dotHover = ref<number | null>(null)
+const visibleNotes = computed(() => {
+  const labels = new Set(labelled.value.map(d => d.id))
+  const hoveredDot = dotHover.value === null ? null : dotNotes.value[dotHover.value]
+  return notes.value.filter(n => page[n.check] !== false && (n.line === null ? n !== hoveredDot && selectedFindings.value.has(n.id) : labels.has(n.id)))
+})
+const dotNotes = computed(() => findingDots(notes.value).filter(n => page[n.check] !== false))
+const dotIds = computed(() => new Set(dotNotes.value.map(n => n.id)))
 const dotTipAt = ref<[number, number] | null>(null)
 const dotTip = computed(() => {
   const n = dotHover.value === null ? null : dotNotes.value[dotHover.value]
   return n ? { text: dotTitle(n), severity: n.severity } : null
 })
 const noteLayer = ref<HTMLDivElement | null>(null)
-const noteHover = ref<string | null>(null)
-/** A label under the pointer: hovered, and its line stays lit while the pointer is on the label. */
-function onNote(n: FindingNote) {
-  noteHover.value = n.key
-  if (n.line !== null) hoverLine.value = n.line
+// The labels sit above the canvas. The canvas keeps every gesture and tests these bounds on a click or hover.
+const labelHits: { note: FindingNote; x: number; y: number; w: number }[] = []
+function labelAt(e: { clientX: number; clientY: number }): FindingNote | null {
+  if (!renderer || !labelHits.length) return null
+  const r = renderer.domElement.getBoundingClientRect()
+  const x = e.clientX - r.left,
+    y = e.clientY - r.top
+  for (const hit of labelHits) {
+    if (page[hit.note.check] !== false && !isStale(hit.note.id) && x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + NOTE_H) return hit.note
+  }
+  return null
 }
 const host = ref<HTMLDivElement>()
 const hover = ref<{ title: string; value: string; detail: string; x: number; y: number; item: ItemInfo | null; ref?: string } | null>(null)
@@ -185,7 +202,7 @@ const store = {
 let renderer: THREE.WebGLRenderer | null = null
 let callLayer: HTMLDivElement | null = null
 let envMap: THREE.Texture | null = null
-let scene: THREE.Scene, camera: THREE.PerspectiveCamera, controls: OrbitControls
+let scene: THREE.Scene, camera: THREE.PerspectiveCamera, controls: Orbit
 const hoverLayer = ref<string | null>(null)
 const geoCache = new GeometryCache()
 const pool = new GeometryPool(() => new GeometryWorker(), Math.max(1, Math.min(4, (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 4) - 1)))
@@ -323,7 +340,8 @@ const hoverL = computed(() =>
     refs: props.hoverRefs,
   }),
 )
-const paint = computed(() => paintOf(props.board, props.drawn ?? null, hoverL.value, props.iso ?? null, props.stale, props.hidden, fadeOn.value))
+const hiddenLayers = computed(() => (page.parts === false ? new Set([...props.hidden, 'bodies:F', 'bodies:B']) : props.hidden))
+const paint = computed(() => paintOf(props.board, props.drawn ?? null, hoverL.value, props.iso ?? null, props.stale, hiddenLayers.value, fadeOn.value))
 const focusOn = computed(() => paint.value.fade)
 let painted: Paint | null = null
 function applyPaint() {
@@ -352,13 +370,18 @@ const dotLayer = new FindingDots()
 let dotXY: Float32Array | null = null
 const SEVERITY_TOKEN: Record<string, string> = { error: '--drc-err', warning: '--drc-warn', info: '--drc-info' }
 const sevColor = (severity: string) => new THREE.Color().setStyle(cssColor(SEVERITY_TOKEN[severity] ?? '--drc-warn', '#ff9f1c'), THREE.LinearSRGBColorSpace)
-const dotState = (n: FindingNote, i: number) => ({ stale: isStale(n.id), focus: !!n.id && n.id === props.finding, hover: i === dotHover.value, out: false })
+const dotState = (n: FindingNote, i: number) => ({
+  stale: isStale(n.id),
+  focus: !!n.id && n.id === props.finding,
+  hover: i === dotHover.value || sharedHoveredFindings.value.has(n.id),
+  out: false,
+})
 const notePt = new THREE.Vector3()
 /** The board-group point a note hangs from: its line's middle, else its spot on its layer, the layer's explode offset included. */
 function notePoint(n: FindingNote): THREE.Vector3 | null {
   if (n.line !== null) {
     const m = links.mids.get(n.line)
-    return m ? notePt.copy(m) : null
+    if (m) return notePt.copy(m)
   }
   return notePt.set(n.at[0], -n.at[1], pcb.markZ(pcb.marked(n.layer) ? n.layer : `${n.side}.Cu`))
 }
@@ -392,7 +415,7 @@ function setDotHover(i: number | null, at: [number, number] | null) {
   const ratio = renderer?.getPixelRatio() ?? 1
   for (const k of [prev, i]) {
     const n = k === null ? null : dotNotes.value[k]
-    if (n === null || k === null) continue
+    if (!n || k === null) continue
     const l = dotLook(dotState(n, k))
     dotLayer.restyle(k, l.size, l.alpha, ratio)
   }
@@ -411,20 +434,13 @@ const cameraPose = (): SavedCamera => ({ ...(camRestore ?? snapshotCamera(camera
 function restorePose(pose: CameraSnapshot, animate = false) {
   // A saved or queued rollback also owns the camera when no focus remains on remount.
   cameraHadFocus = true
-  const moving = animate && !reduced()
-  fitRadius = restoreCamera(camera, controls, moving ? snapshotCamera(camera, controls, fitRadius) : pose, () => {
-    camMoving = false
-    camRestore = null
-    stackFit.stop()
-    camNearFar = null
-  })
-  if (moving) {
-    const offset = pose.position.clone().sub(pose.target)
-    moveCamera(pose.target, offset.clone().normalize(), offset.length(), pose.near, pose.far)
+  stopCamera()
+  if (animate && !reduced()) {
+    moveCamera(pose.target, pose.quaternion, pose.position.distanceTo(pose.target))
     cam.fov.set(pose.fov)
     cam.zoom.set(pose.zoom)
     camRestore = pose
-  }
+  } else fitRadius = restoreCamera(camera, controls, pose)
   dirty = true
 }
 const frameActive = () => !!(props.frameRef || props.frameArea || props.iso)
@@ -460,7 +476,7 @@ function syncCameraFocus(force = false) {
       transaction.begin('finding', cameraPose())
       const centre = pcb.root.localToWorld(p.clone())
       const dir = new THREE.Vector3(...(n.side === 'B' ? FOCUS_BELOW : FOCUS_DIR)).normalize()
-      moveCamera(centre, dir, 20, 0.1, 4000)
+      moveCamera(centre, viewRotation(dir), 20)
       lastFindingKey = findingKey
     }
   }
@@ -474,6 +490,7 @@ const LIFT: [number, number] = [14, 14],
   NOTE_H = 15
 /** Per drawn frame: each note's ring at its spot on screen and its label beside it on a leader, labels moved apart where they would touch. */
 function layoutNotes() {
+  labelHits.length = 0
   const box = noteLayer.value
   if (!box || !renderer || !pcb.board) return
   const el = renderer.domElement,
@@ -500,6 +517,7 @@ function layoutNotes() {
     const lx = tl[k][0]
     const b = btns[i]
     if (!b) return
+    labelHits.push({ note: visibleNotes.value[i], x: lx, y: ly, w: boxes[k].w })
     b.style.transform = `translate(${ax.toFixed(1)}px, ${ay.toFixed(1)}px)`
     ;(b.lastElementChild as HTMLElement).style.transform = `translate(${(lx - ax).toFixed(1)}px, ${(ly - ay).toFixed(1)}px)`
     leads[i]?.setAttribute('d', boxes[k].centre ? '' : `M${ax.toFixed(1)} ${ay.toFixed(1)}L${lx.toFixed(1)} ${(ly + NOTE_H).toFixed(1)}`)
@@ -520,7 +538,7 @@ function linkStack(): Stack {
   }
   return { z, top: (pcb.slices.get('F.Cu')?.z1 ?? props.board.thickness) + pcb.offset('F.Cu'), bottom: (pcb.slices.get('B.Cu')?.z0 ?? 0) + pcb.offset('B.Cu') }
 }
-const lineFocus = (i: number) => labelLines.value.has(i) && !props.review
+const lineFocus = (i: number) => hoverLine.value === i || (findLines.value[i]?.findings.some(d => selectedFindings.value.has(d.id)) ?? false)
 function buildLinks() {
   if (!pcb.board || !camera) return
   links.build(
@@ -546,7 +564,15 @@ function restyleLinks() {
   dirty = true
 }
 /** The finding line under the pointer, by its index in findLines; the raycaster set from the camera already. */
-const lineUnder = () => links.under(raycaster)
+const lineUnder = () => (page.drc === false ? null : links.under(raycaster))
+function findingUnder(e: { clientX: number; clientY: number }): string | null {
+  const label = labelAt(e)
+  if (label) return label.id
+  const dot = dotAt(e)
+  if (dot !== null) return dotNotes.value[dot]?.id ?? null
+  const line = lineUnder()
+  return line === null ? null : (findLines.value[line]?.findings[0]?.id ?? null)
+}
 
 let marks: THREE.Group | null = null
 function markPoints() {
@@ -594,31 +620,17 @@ function onExplode() {
   const s0 = sepSpring.value
   startExplode()
   if (!camera || !fitted) return
-  const dir = camera.position.clone().sub(controls.target).normalize()
-  const { centre, dist } = frame(dir)
-  const near = Math.max(0.05, dist / 200),
-    far = dist * 20
-  const from = poseOf(controls.target, camera.position),
-    to = poseOf(centre, centre.clone().addScaledVector(dir, dist))
-  if (reduced() || !stackFit.start(from, to, s0, sepSpring.target)) return moveCamera(centre, dir, dist, near, far, reduced())
-  camMoving = false
-  camRestore = null
-  camera.near = Math.min(near, camera.near)
-  camera.far = Math.max(far, camera.far)
-  camNearFar = [near, far]
-  camera.updateProjectionMatrix()
+  stopCamera()
+  const { centre, dist } = frame(camera.quaternion)
+  const from = { target: controls.target.clone(), r: controls.radius }
+  if (!stackFit.start(from, { target: centre, r: dist }, s0, sepSpring.target)) moveCamera(centre, camera.quaternion, dist)
 }
 function stepStackFit() {
   if (!stackFit.active) return
   const p = stackFit.at(sepSpring.value)!
   controls.target.copy(p.target)
-  camera.position.copy(positionOf(p))
+  controls.place(p.r)
   dirty = true
-  if (!stackFit.active && camNearFar) {
-    camera.near = camNearFar[0]
-    camera.far = camNearFar[1]
-    camera.updateProjectionMatrix()
-  }
 }
 function stepExplode(dt: number) {
   if (sepSpring.step(dt) || sepSpring.value !== sepNow) applyExplode(sepSpring.value)
@@ -701,71 +713,58 @@ const cam = {
   ty: new Spring(0, CAM),
   tz: new Spring(0, CAM),
   r: new Spring(1, CAM),
-  polar: new Spring(0, CAM),
-  azimuth: new Spring(0, CAM),
+  turn: new Spring(0, CAM),
   fov: new Spring(35, CAM),
   zoom: new Spring(1, CAM),
 }
 let camMoving = false
 let camRestore: CameraSnapshot | null = null
 const stackFit = new StackFit()
-function spherical(off: THREE.Vector3) {
-  const r = off.length() || 1
-  return { r, polar: Math.acos(Math.max(-1, Math.min(1, off.z / r))), azimuth: Math.atan2(off.y, off.x) }
+const turnFrom = new THREE.Quaternion(),
+  turnTo = new THREE.Quaternion()
+function stopCamera() {
+  camMoving = false
+  camRestore = null
+  stackFit.stop()
+  controls.stop()
 }
-function moveCamera(centre: THREE.Vector3, dir: THREE.Vector3, dist: number, near: number, far: number, instant = false) {
+function moveCamera(centre: THREE.Vector3, orientation: THREE.Quaternion, dist: number) {
+  controls.stop()
   stackFit.stop()
   camRestore = null
-  const now = spherical(camera.position.clone().sub(controls.target)),
-    to = spherical(dir.clone().multiplyScalar(dist))
-  if (instant || reduced() || !fitted) {
+  if (reduced() || !fitted) {
     controls.target.copy(centre)
-    camera.position.copy(centre).addScaledVector(dir, dist)
+    camera.quaternion.copy(orientation)
+    controls.place(dist)
     camMoving = false
-    camera.near = near
-    camera.far = far
   } else {
     if (!camMoving) {
       cam.tx.snap(controls.target.x)
       cam.ty.snap(controls.target.y)
       cam.tz.snap(controls.target.z)
-      cam.r.snap(now.r)
-      cam.polar.snap(now.polar)
-      cam.azimuth.snap(now.azimuth)
+      cam.r.snap(controls.radius)
       cam.fov.snap(camera.fov)
       cam.zoom.snap(camera.zoom)
     }
-    // the shorter way round
-    let az = to.azimuth
-    while (az - cam.azimuth.value > Math.PI) az -= 2 * Math.PI
-    while (az - cam.azimuth.value < -Math.PI) az += 2 * Math.PI
     cam.tx.set(centre.x)
     cam.ty.set(centre.y)
     cam.tz.set(centre.z)
-    cam.r.set(to.r)
-    cam.polar.set(to.polar)
-    cam.azimuth.set(az)
+    cam.r.set(dist)
+    turnFrom.copy(camera.quaternion)
+    turnTo.copy(orientation)
+    cam.turn.snap(0)
+    cam.turn.set(1)
     camMoving = true
   }
-  if (camMoving) {
-    camera.near = Math.min(near, camera.near)
-    camera.far = Math.max(far, camera.far)
-    camNearFar = [near, far]
-  }
-  camera.updateProjectionMatrix()
-  controls.update()
   dirty = true
 }
-let camNearFar: [number, number] | null = null
 function stepCamera(dt: number) {
   if (!camMoving) return
   let busy = false
   for (const s of Object.values(cam)) busy = s.step(dt) || busy
   controls.target.set(cam.tx.value, cam.ty.value, cam.tz.value)
-  const r = cam.r.value,
-    p = cam.polar.value,
-    a = cam.azimuth.value
-  camera.position.set(controls.target.x + r * Math.sin(p) * Math.cos(a), controls.target.y + r * Math.sin(p) * Math.sin(a), controls.target.z + r * Math.cos(p))
+  camera.quaternion.slerpQuaternions(turnFrom, turnTo, cam.turn.value)
+  controls.place(cam.r.value)
   camera.fov = cam.fov.value
   camera.zoom = cam.zoom.value
   camera.updateProjectionMatrix()
@@ -773,16 +772,13 @@ function stepCamera(dt: number) {
   if (!busy) {
     if (camRestore) return restorePose(camRestore)
     camMoving = false
-    if (camNearFar) {
-      camera.near = camNearFar[0]
-      camera.far = camNearFar[1]
-      camera.updateProjectionMatrix()
-    }
   }
 }
 
-/** Frame the current layout along `dir`, reserving the callout column when exploded. */
-function frame(dir: THREE.Vector3) {
+/** Frame the layout in the requested orientation, reserving the callout column when exploded. */
+function frame(orientation: THREE.Quaternion) {
+  const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(orientation)
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(orientation)
   const box = pcb.bounds(sepTarget())
   const area = props.frameArea ?? props.iso?.box
   if (area) {
@@ -796,23 +792,16 @@ function frame(dir: THREE.Vector3) {
   const w = renderer?.domElement.clientWidth ?? 0
   const share = sepTarget() === 0 ? 0 : (stack?.share(w, g => !!pcb.groups.get(g)?.visible) ?? 0)
   const centre = box.getCenter(new THREE.Vector3())
-  if (!share) return { centre, dist: fitDistance(box, dir, camera.up, vfov, camera.aspect) }
-  const { dist, shift } = fitBeside(box, dir, camera.up, vfov, camera.aspect, share)
+  if (!share) return { centre, dist: fitDistance(box, dir, up, vfov, camera.aspect) }
+  const { dist, shift } = fitBeside(box, dir, up, vfov, camera.aspect, share)
   return { centre: centre.add(shift), dist }
 }
 
 function view(kind: 'fit' | 'top' | 'bottom' | 'iso') {
   if (!camera) return
-  let dir: THREE.Vector3
-  if (kind === 'fit') dir = camera.position.clone().sub(controls.target).normalize()
-  // the tiny y offsets pick screen-up at the poles: north up from above, back text left to right from below
-  else if (kind === 'top') dir = new THREE.Vector3(0, -1e-3, 1)
-  else if (kind === 'bottom') dir = new THREE.Vector3(0, 1e-3, -1)
-  else dir = new THREE.Vector3(...ISO_DIR)
-  if (!isFinite(dir.x) || dir.lengthSq() === 0) dir = new THREE.Vector3(...ISO_DIR)
-  dir.normalize()
-  const { centre, dist } = frame(dir)
-  moveCamera(centre, dir, dist, Math.max(0.05, dist / 200), dist * 20)
+  const orientation = kind === 'fit' ? camera.quaternion : viewRotation(kind === 'iso' ? new THREE.Vector3(...ISO_DIR) : new THREE.Vector3(0, 0, kind === 'top' ? 1 : -1))
+  const { centre, dist } = frame(orientation)
+  moveCamera(centre, orientation, dist)
 }
 
 const firstView = (): 'bottom' | 'iso' => (props.fromBelow ? 'bottom' : 'iso')
@@ -855,9 +844,9 @@ function frameNow() {
   const fp = props.frameRef ? props.board.footprints.find(f => f.ref === props.frameRef) : undefined
   const a = props.frameArea
   if (!fp && a && camera) {
-    const d = new THREE.Vector3(...(props.fromBelow ? FOCUS_BELOW : FOCUS_DIR)).normalize()
-    const { centre, dist } = frame(d)
-    moveCamera(centre, d, dist, Math.max(0.01, dist / 200), dist * 20)
+    const orientation = viewRotation(new THREE.Vector3(...(props.fromBelow ? FOCUS_BELOW : FOCUS_DIR)))
+    const { centre, dist } = frame(orientation)
+    moveCamera(centre, orientation, dist)
     return true
   }
   if (!fp) return false
@@ -870,9 +859,7 @@ function focus(ref: string, dir: [number, number, number] = FOCUS_DIR, dist = 6)
   if (!fp || !camera) return false
   const z = fp.side === 'B' ? -fp.height / 2 : props.board.thickness + fp.height / 2
   const centre = new THREE.Vector3(fp.body.x, -fp.body.y, z).applyMatrix4(frameMatrix())
-  const d = new THREE.Vector3(...dir).normalize()
-  if (Math.abs(d.z) > 0.999) d.y += d.z > 0 ? -1e-3 : 1e-3
-  moveCamera(centre, d.normalize(), dist, Math.max(0.01, dist / 200), dist * 200)
+  moveCamera(centre, viewRotation(new THREE.Vector3(...dir)), dist)
   return true
 }
 
@@ -907,7 +894,8 @@ function stats() {
 function bench(frames = 240): Promise<ReturnType<typeof stats>> {
   deltas.length = 0
   renders.length = 0
-  const off = camera.position.clone().sub(controls.target)
+  const radius = controls.radius,
+    axis = new THREE.Vector3(0, 0, 1)
   let i = 0
   return new Promise(resolve => {
     const step = () => {
@@ -915,9 +903,8 @@ function bench(frames = 240): Promise<ReturnType<typeof stats>> {
         resolve(stats())
         return
       }
-      off.applyAxisAngle(new THREE.Vector3(0, 0, 1), (Math.PI * 2) / frames)
-      camera.position.copy(controls.target).add(off)
-      camera.lookAt(controls.target)
+      camera.rotateOnWorldAxis(axis, (Math.PI * 2) / frames)
+      controls.place(radius)
       dirty = true
       requestAnimationFrame(step)
     }
@@ -929,15 +916,16 @@ defineExpose({ view, focus, stats, bench })
 let fitRadius = 50
 /** Screen pixels per mm at the camera's target. */
 function pxPerMm() {
-  const d = camera.position.distanceTo(controls.target) || 1
+  const d = controls.radius || 1
   return (renderer?.domElement.clientHeight ?? 800) / (2 * d * Math.tan((camera.fov * Math.PI) / 360))
 }
 
-// the fog starts past the far side of the board, so it only fades the grid into the canvas
-function stepFog() {
+function stepDepth() {
+  const d = controls.radius
+  updateClipPlanes(camera, d)
+  // Only fade the grid past the board.
   const fog = scene.fog as THREE.Fog | null
   if (!fog) return
-  const d = camera.position.distanceTo(controls.target)
   fog.near = d + fitRadius * 1.5
   fog.far = d + fitRadius * 6
 }
@@ -988,9 +976,9 @@ function loop(now: number) {
   stepExplode(dt)
   stepStackFit()
   stepCamera(dt)
-  stepFog()
   if (pcb.step(now)) dirty = true
-  const moved = controls.update()
+  const moved = controls.step()
+  if (moved || dirty) stepDepth()
   const mmPx = 1 / pxPerMm()
   if (Math.abs(mmPx / pxMm.value - 1) > 0.03) pxMm.value = mmPx
   if (grid.update(camera, pxPerMm())) dirty = true
@@ -1092,24 +1080,36 @@ function drawPose() {
   pcb.pose(tt.pose.value)
   dirty = true
 }
-/** What a press lands on: a tool handle, else the item or part the selection geometry names. */
-function toolHit(e: PointerEvent): ToolHit {
-  const p = pick(e)
-  return tools?.handleAt(raycaster) ?? toolHitOf(p?.info)
-}
-/** Before the orbit sees a press: the tools take it or let it through. */
-function onToolDown(e: PointerEvent) {
-  if (!renderer || e.target !== renderer.domElement || !pcb.board) return
-  // a route end slot picks on the click through pick(), as the end labels do, never the assist's plane
-  if (ends.value) return
-  if (!tt.down(e, toolHit(e))) return
-  toolPress = true
-  controls.enabled = false
-  renderer.domElement.setPointerCapture(e.pointerId)
-}
 function zoomBy(f: number) {
-  camera.position.sub(controls.target).multiplyScalar(f).add(controls.target)
+  stopCamera()
+  controls.place(Math.max(0.02, controls.radius * f))
   dirty = true
+}
+
+/** Keep the ray through the cursor or pinch midpoint fixed as the camera moves. */
+function zoomAt(scale: number, from: [number, number], to = from) {
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), controls.target)
+  setRay({ clientX: from[0], clientY: from[1] })
+  const before = raycaster.ray.intersectPlane(plane, new THREE.Vector3())
+  zoomBy(scale)
+  camera.updateMatrixWorld()
+  setRay({ clientX: to[0], clientY: to[1] })
+  const after = raycaster.ray.intersectPlane(plane, new THREE.Vector3())
+  if (before && after) {
+    const delta = before.sub(after)
+    controls.target.add(delta)
+    camera.position.add(delta)
+    camera.updateMatrixWorld()
+  }
+}
+
+type CameraDrag = { x: number; y: number; mode: 'pan' | 'orbit' | 'zoom'; pivot?: THREE.Vector3 }
+let cameraDrag: CameraDrag | null = null
+function onWheel(e: WheelEvent) {
+  if (toolPress || cameraDrag) return
+  e.preventDefault()
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1
+  zoomAt(0.95 ** (-e.deltaY * unit * (e.ctrlKey ? 0.1 : 0.01)), [e.clientX, e.clientY])
 }
 
 usePinch(
@@ -1118,33 +1118,11 @@ usePinch(
     tt.cancel()
     toolPress = false
     downAt = null
-    controls.enabled = true
-    camMoving = false
-    camRestore = null
-    camNearFar = null
-    stackFit.stop()
-    controls.enableDamping = false
-    controls.update()
-    controls.enableDamping = true
+    cameraDrag = null
+    stopCamera()
     onLeave()
   },
-  ({ from, to, scale }) => {
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), controls.target)
-    setRay({ clientX: from[0], clientY: from[1] })
-    const before = raycaster.ray.intersectPlane(plane, new THREE.Vector3())
-    const distance = camera.position.distanceTo(controls.target)
-    const next = Math.max(Math.max(camera.near * 2, controls.minDistance), Math.min(controls.maxDistance, distance * scale))
-    zoomBy(next / distance)
-    camera.updateMatrixWorld()
-    setRay({ clientX: to[0], clientY: to[1] })
-    const after = raycaster.ray.intersectPlane(plane, new THREE.Vector3())
-    if (before && after) {
-      const delta = before.sub(after)
-      controls.target.add(delta)
-      camera.position.add(delta)
-    }
-    controls.update()
-  },
+  ({ from, to, scale }) => zoomAt(scale, from, to),
 )
 
 /** The pick grids built in idle time once a build has meshed, a few meshes per idle slice. */
@@ -1172,8 +1150,9 @@ const hitOf = (i: ItemInfo | null, at: [number, number] | null): Hit | null =>
   i ? { kind: i.kind, id: i.kind === 'body' ? null : i.id, ref: i.ref ?? null, net: i.net ?? null, pad: i.pad ?? null, at } : null
 const localHover = ref<ItemInfo | null>(null)
 // a net only when the target is one
-const hoverRef = useHover({ hit: () => hitOf(localHover.value, null), site: () => props.board, sel: () => props.sel, deep: () => page.deep, hover: viewer.hover }, h =>
-  emit('net', h?.net ?? null),
+const hoverRef = useHover(
+  { hit: () => hitOf(localHover.value, null), site: () => props.board, sel: () => props.sel, deep: () => page.deep, finding: () => hoverFinding.value, hover: viewer.hover },
+  h => emit('net', h?.net ?? null),
 )
 function setHover(info: ItemInfo | null) {
   const prev = localHover.value
@@ -1183,18 +1162,12 @@ function setHover(info: ItemInfo | null) {
 }
 usePointer(
   host,
-  e => {
+  () => {
     tt.cancel()
     toolPress = false
     downAt = null
-    if (controls) controls.enabled = true
-    if (e && renderer) renderer.domElement.dispatchEvent(new PointerEvent('pointercancel', { pointerId: e.pointerId, pointerType: e.pointerType }))
-    if (controls) {
-      const damping = controls.enableDamping
-      controls.enableDamping = false
-      controls.update()
-      controls.enableDamping = damping
-    }
+    cameraDrag = null
+    controls?.stop()
   },
   onLeave,
 )
@@ -1207,7 +1180,23 @@ function onMove(e: PointerEvent) {
   tt.move(e)
   if (tt.as.on.value) chipAt.value = [e.offsetX, e.offsetY]
   if (e.buttons) {
+    if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) downAt = null
+    if (cameraDrag && !downAt) {
+      const dx = e.clientX - cameraDrag.x,
+        dy = e.clientY - cameraDrag.y
+      cameraDrag.x = e.clientX
+      cameraDrag.y = e.clientY
+      if (cameraDrag.mode === 'zoom') zoomBy(0.95 ** (-dy * 0.01))
+      else if (cameraDrag.mode === 'pan') controls.pan(dx / pxPerMm(), dy / pxPerMm())
+      else {
+        const radians = (2 * Math.PI) / renderer!.domElement.clientHeight
+        controls.rotate(dx * radians, dy * radians, cameraDrag.pivot)
+      }
+      if (controls.step()) dirty = true
+    }
     pendingHover = null
+    hoverLine.value = null
+    hoverFinding.value = null
     hover.value = null
     setHover(null)
     setLayerHover(null)
@@ -1225,18 +1214,22 @@ function hoverAt(e: PointerEvent) {
   const r = host.value!.getBoundingClientRect()
   const x = e.clientX - r.left,
     y = e.clientY - r.top
-  const dot = dotAt(e)
+  const label = labelAt(e)
+  const dot = label ? null : dotAt(e)
   setDotHover(dot, dot === null ? null : [x, y])
-  if (dot !== null) {
+  const p = label || dot !== null ? null : pick(e)
+  const line = label || dot !== null ? null : lineUnder()
+  hoverLine.value = line
+  const hit = dot !== null ? dotNotes.value[dot] : line !== null ? findLines.value[line]?.findings[0] : null
+  hoverFinding.value = label?.id ?? hit?.id ?? null
+  if (hoverFinding.value) {
     hover.value = null
-    hoverLine.value = null
     setHover(null)
+    setLayerHover(null)
     renderer.domElement.style.cursor = 'pointer'
     return
   }
-  const p = pick(e)
   const info = p?.info ?? null
-  hoverLine.value = lineUnder()
   if (ends.value) endPointer.value = endUnder(p)
   setLayerHover(p?.group && stack?.has(p.group) ? p.group : null)
   setHover(info)
@@ -1269,12 +1262,28 @@ function hoverAt(e: PointerEvent) {
   renderer.domElement.style.cursor = 'pointer'
 }
 function onDown(e: PointerEvent) {
+  if (!renderer || toolPress || e.button > 2) return
+  const p = pick(e)
+  renderer.domElement.setPointerCapture(e.pointerId)
+  // Route end slots and finding markers handle clicks on release. Editing takes priority over orbit.
+  if (pcb.board && !ends.value) {
+    const hit = tools?.handleAt(raycaster) ?? toolHitOf(p?.info)
+    if (!(e.button === 0 && !hit.tool && findingUnder(e)) && tt.down(e, hit)) {
+      toolPress = true
+      return
+    }
+  }
+  stopCamera()
   downAt = [e.clientX, e.clientY]
+  const modified = e.ctrlKey || e.metaKey || e.shiftKey
+  const mode = e.button === 1 ? 'zoom' : (e.button === 2) !== modified ? 'pan' : 'orbit'
+  const pivot = mode === 'orbit' ? pcb.orbitPoint(raycaster.ray, p) : undefined
+  cameraDrag = { x: e.clientX, y: e.clientY, mode, pivot }
 }
 function onUp(e: PointerEvent) {
+  cameraDrag = null
   if (toolPress) {
     toolPress = false
-    controls.enabled = true
     downAt = null
     if (tt.up() !== 'click') return
     if (!pointerInside(host.value, e)) return
@@ -1290,22 +1299,20 @@ function onUp(e: PointerEvent) {
   }
   downAt = null
   if (!pointerInside(host.value, e)) return
+  const p = pick(e)
+  const handle = e.button === 0 ? endUnder(p) : null
+  if (handle) return pickHandle(handle)
+  const id = e.button === 0 ? findingUnder(e) : null
+  if (id) return emit('finding', id, modsOf(e))
   if (e.pointerType === 'touch' && tt.as.on.value) {
     tt.move(e)
     if (tt.as.down(e)) return
   }
-  const dot = e.button === 0 ? dotAt(e) : null
-  if (dot !== null) return clickDot(dot, e)
-  const p = pick(e)
-  const handle = e.button === 0 ? endUnder(p) : null
-  if (handle) return pickHandle(handle)
-  const line = e.button === 0 ? lineUnder() : null
-  const id = line !== null ? findLines.value[line]?.findings[0]?.id : undefined
-  if (id) return emit('finding', id, modsOf(e))
   emit('pick', hitOf(p?.info ?? null, p?.at ?? null), modsOf(e))
 }
 function onDouble(e: MouseEvent) {
   const p = pick(e)
+  if (findingUnder(e)) return
   emit('enter', hitOf(p?.info ?? null, p?.at ?? null))
 }
 function onLeave() {
@@ -1315,6 +1322,7 @@ function onLeave() {
   setDotHover(null, null)
   tt.as.leave()
   hoverLine.value = null
+  hoverFinding.value = null
   hover.value = null
   setHover(null)
   setLayerHover(null)
@@ -1375,20 +1383,7 @@ onMounted(() => {
   scene.matrixWorldAutoUpdate = false
   scene.add(grid.root)
   camera = new THREE.PerspectiveCamera(35, 1, 0.1, 10000)
-  camera.up.set(0, 0, 1)
-  controls = new OrbitControls(camera, renderer.domElement)
-  controls.enableDamping = true
-  controls.dampingFactor = 0.12
-  controls.addEventListener('change', () => {
-    dirty = true
-  })
-  // the user takes the camera: a preset move in flight stops where it is
-  controls.addEventListener('start', () => {
-    camMoving = false
-    camRestore = null
-    camNearFar = null
-    stackFit.stop()
-  })
+  controls = new Orbit(camera)
   // a soft room for the metal parts to reflect; the lights below do the shaping
   const pmrem = new THREE.PMREMGenerator(renderer)
   envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -1407,7 +1402,6 @@ onMounted(() => {
   tools = new ToolLayer()
   scene.add(pcb.root, tools.root, pcb.ghosts)
   pcb.setLook(look)
-  el.addEventListener('pointerdown', onToolDown, { capture: true })
   applyTheme()
   resize()
   ro = new ResizeObserver(resize)
@@ -1417,6 +1411,8 @@ onMounted(() => {
   mq = window.matchMedia('(prefers-color-scheme: dark)')
   mq.addEventListener('change', applyTheme)
   const c = renderer.domElement
+  c.addEventListener('wheel', onWheel, { passive: false })
+  c.addEventListener('contextmenu', e => e.preventDefault())
   c.addEventListener('pointermove', onMove)
   c.addEventListener('pointerdown', onDown)
   c.addEventListener('pointerup', onUp)
@@ -1453,10 +1449,7 @@ watch(
   (now, was) => {
     if (keyOfSite(now) !== keyOfSite(was)) {
       if (camera && fitted) focusTransaction<SavedCamera>(ctx.pane.focusViews, keyOfSite(was), '3d').save(cameraPose())
-      camMoving = false
-      camRestore = null
-      stackFit.stop()
-      camNearFar = null
+      stopCamera()
       fitted = false
       lastFrameKey = lastFindingKey = ''
       cameraHadFocus = false
@@ -1489,6 +1482,7 @@ watch(
   },
 )
 watch(() => [dotNotes.value, props.finding, props.stale], drawDots, { flush: 'post' })
+watch(() => [...sharedHoveredFindings.value].filter(id => dotIds.value.has(id)).join(), drawDots, { flush: 'post' })
 watch(() => [props.drawn?.points, props.board], markPoints, { flush: 'post' })
 watch(
   () => [
@@ -1516,10 +1510,17 @@ useCommands(ctx.commands, {
   zoomOut: viewCommand(() => zoomBy(1.25)),
   ...Object.fromEntries(['up', 'move', 'rotate', 'side', 'points', 'delete'].map(id => [id, () => shownNow() && tt.command(id)])),
 })
-watch(() => [props.drawn, props.board, page.ratsnest, ends.value, props.iso, props.stale, props.review], buildLinks, { flush: 'post' })
-watch(() => [...labelLines.value].join(), restyleLinks, { flush: 'post' })
+watch(() => [props.drawn, props.board, page.ratsnest, page.drc, ends.value, props.iso, props.stale], buildLinks, { flush: 'post' })
 watch(
-  () => [visibleNotes.value, noteHover.value, props.finding],
+  () => [page.drc, page.erc, page.parts, keyOfSite(props.board), props.board.drc, props.board.erc, props.iso],
+  () => {
+    labelHits.length = 0
+    onLeave()
+  },
+)
+watch(() => labelled.value.map(d => d.id).join(), restyleLinks, { flush: 'post' })
+watch(
+  () => [visibleNotes.value, props.finding],
   () => {
     dirty = true
   },
@@ -1562,7 +1563,6 @@ onBeforeUnmount(() => {
   ro?.disconnect()
   mo?.disconnect()
   mq?.removeEventListener('change', applyTheme)
-  controls?.dispose()
   pcb.dispose()
   links.dispose()
   stack?.dispose()
@@ -1576,7 +1576,6 @@ onBeforeUnmount(() => {
   envMap = null
   callLayer?.remove()
   callLayer = null
-  host.value?.removeEventListener('pointerdown', onToolDown, { capture: true })
   tt.cancel()
   tools?.clear()
   tools = null
@@ -1620,6 +1619,7 @@ onBeforeUnmount(() => {
           <circle cx="13" cy="12" r="1.5" />
         </svg>
       </button>
+      <VisibilityTools :ctx="ctx" />
       <span class="view3d-anchor">
         <button
           class="icon"
@@ -1750,16 +1750,13 @@ onBeforeUnmount(() => {
         v-for="n in visibleNotes"
         :key="n.key"
         class="view3d-note"
-        :class="[n.severity, n.check, { line: n.line !== null, stale: isStale(n.id), focus: !!n.id && n.id === finding, on: noteHover === n.key }]"
+        :class="[n.severity, n.check, { line: n.line !== null, stale: isStale(n.id), focus: !!n.id && n.id === finding }]"
         :data-finding="n.id"
-        :title="dotTitle(n)"
         @click="emit('finding', n.id, modsOf($event))"
-        @pointerenter="onNote(n)"
-        @pointerleave="noteHover = null"
       >
         <span class="ring"></span
         ><span class="lbl"
-          ><svg v-if="n.broken" class="broken" viewBox="0 0 12 12" aria-label="unconnected"><path :d="BROKEN_ICON" /></svg>{{ noteHover === n.key ? dotTitle(n) : n.text }}</span
+          ><svg v-if="n.broken" class="broken" viewBox="0 0 12 12" aria-label="unconnected"><path :d="BROKEN_ICON" /></svg>{{ n.text }}</span
         >
       </button>
     </div>
@@ -1826,8 +1823,6 @@ onBeforeUnmount(() => {
   font: 11px/15px var(--mono, ui-monospace, monospace);
   text-align: left;
   white-space: nowrap;
-  pointer-events: auto;
-  cursor: pointer;
 }
 .view3d-end .ring {
   position: absolute;
@@ -1921,18 +1916,6 @@ onBeforeUnmount(() => {
 }
 .view3d-note.focus .lbl {
   border-color: var(--c);
-}
-.view3d-note.on {
-  z-index: 1;
-}
-.view3d-note.on .lbl {
-  width: max-content;
-  max-width: 280px;
-  height: auto;
-  white-space: normal;
-  padding: 1px 4px;
-  border-color: var(--c);
-  color: var(--canvas-fg, #e6e8ee);
 }
 .view3d-note.stale {
   opacity: 0.3;

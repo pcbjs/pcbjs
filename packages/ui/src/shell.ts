@@ -1,6 +1,6 @@
 // The page around the boards: its route, theme, workspace, IDE and embed modes, agents, toasts and the command bus, with one BoardStore
 // and one pane per board. One per render; nothing here touches a browser global during setup, so the server and the client render alike.
-import { computed, effectScope, inject, markRaw, nextTick, reactive, shallowRef, watch, watchEffect, type InjectionKey } from 'vue'
+import { computed, effectScope, inject, markRaw, nextTick, reactive, ref, shallowRef, watch, watchEffect, type InjectionKey } from 'vue'
 import type { SiteData } from '@pcbjs/core/site-data'
 import type { FacetSet } from '@pcbjs/core/site-facets'
 import type { View } from '@pcbjs/core/internal/plugin'
@@ -8,7 +8,7 @@ import type { AgentInfo, BoardsMsg, FacetMsg, FocusEvent, Invalidate, LoadStatus
 import { createBoard, editNote, editSession, facetKey, type BoardStore } from './board-store'
 import type { LiveBoard } from './live'
 import { createPane, focusAt, leavePane, mountedViews, paneEffects, VIEW_FACETS, type Mode, type PaneState } from './pane'
-import { load, save, type PaneContext, type Theme, type ViewPrefs } from './context'
+import { checkSource, checkViewPrefs, load, save, sharedViewPrefs, type PaneContext, type Theme, type ViewToggle } from './context'
 import { commandBus } from './keys'
 import { undoStep, undoKey, undoProject } from './undo'
 import { fromWire } from './refs'
@@ -196,17 +196,26 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
   /** What the views and panels of a board on this page draw from. */
   function context(name: string): PaneContext {
     let c = contexts.get(name)
-    if (!c)
+    if (!c) {
+      const b = board(name)
+      const viewPrefs = sourcePrefs(prefs, () => {
+        const repo = b.site?.repo
+        return checkSource(state.entries[name] ?? b.ref?.entry, undoProject(workspace.info, workspace.scope), repo ? `${repo.url}/${repo.dir}` : base)
+      })
       contexts.set(
         name,
         (c = markRaw({
-          board: board(name),
+          board: b,
           pane: pane(name),
-          prefs,
+          prefs: viewPrefs,
           commands,
           shell: shell as Shell,
           theme: resolvedTheme,
-          toggle: (k: 'grid' | 'ratsnest') => (k === 'grid' ? toggleGrid() : toggleRatsnest()),
+          toggle: (k: ViewToggle) => {
+            if (k === 'grid') toggleGrid()
+            else if (k === 'ratsnest') toggleRatsnest()
+            else viewPrefs[k] = !viewPrefs[k]
+          },
           say: showToast,
           open: async (t, quiet, external) => {
             const s = board(name).site
@@ -214,6 +223,7 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
           },
         } satisfies PaneContext)),
       )
+    }
     return c
   }
   /** The view a board starts in: 3D while editing, in the dev server, in IDE mode and embedded, 2D in a built site. */
@@ -371,8 +381,6 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
     const scope = workspace.scope != null ? { scope: workspace.scope } : {}
     if (!b) return { board: null, target: null, ...scope, facets: ['meta'] }
     const out = new Set<View>(mountedViews(pane(b.name)).flatMap(m => VIEW_FACETS[m]))
-    // an editor that lists the findings itself
-    if (ide.on && !ide.panel && pane(b.name).mode !== 'checks' && !board(b.name).sel.finding) out.delete('findings')
     // the assist's dots in 2D test the copper's rings
     if (edit.assist?.board === b.name) out.add('shapes')
     return { board: b.name, target: b.variant?.name ?? null, ...scope, facets: [...out] }
@@ -421,7 +429,9 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
   })
 
   // the theme starts unset on server and browser alike so hydration matches; afterMount applies the stored one
-  const prefs: ViewPrefs = reactive({ grid: true, ratsnest: true, deep: false, theme: null })
+  const prefs = sharedViewPrefs()
+  const mounted = ref(false)
+  const sourcePrefs = checkViewPrefs(() => mounted.value)
   const system = reactive({ dark: false })
   /** The page's own overlays: the command palette, the key map and the toast. */
   const page = reactive({ palette: false, keymap: false, toast: null as { text: string; err: boolean; n: number } | null })
@@ -665,6 +675,7 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
     onScopes,
     toScope,
     prefs,
+    mountPrefs: () => (mounted.value = true),
     system,
     page,
     resolvedTheme,
@@ -689,6 +700,7 @@ function makeShell(init: StoreInit, run: <T>(fn: () => T) => T) {
 /** After the first render: the stored theme and preferences, then the view query, whose theme wins without being stored. */
 export function afterMount(shell: Shell, query?: ViewQuery) {
   const { prefs, system, ide } = shell
+  shell.mountPrefs()
   // in IDE mode the editor's theme wins over the stored one, and is never stored; an embedded page follows its query and its parent
   const stored = (ide.on && ide.theme) || shell.embed.on ? null : load('pcbjs:theme')
   if (stored === 'light' || stored === 'dark') prefs.theme = stored

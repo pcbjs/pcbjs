@@ -87,7 +87,8 @@ Entity clicks in a published preview stay inside the viewer. Repository navigati
 - Grid steps: 0.1 to 100 mm by zoom, minor at least 8 px.
 - A pair is one object: the anchor's net draws its partner as context.
 - The focus fade, on unless turned off in 3D, fades what is not selected, highlight.md.
-- A finding is a dot in its severity colour, info hollow, ERC a diamond; hover shows only its rule name, a click selects, focuses and frames it. An `unconnected` or `route-failed` one is its line, labelled in the DRC tab or when hovered or focused, marching when focused.
+- The DRC and ERC toolbar buttons show or hide their markers independently. Their badges count errors, and their settings follow the PCB source across reloads. Parts visibility starts on each time the browser loads the viewer.
+- A finding is a dot in its severity colour, info hollow, ERC a diamond; hover shows its rule name and clicking selects, focuses and frames it. An `unconnected` or `route-failed` finding appears as a line, with its label on hover or focus.
 - Unrouted connections use a start-to-end layer-colour gradient, active-side dot and far-side ring.
 - `/` opens the palette, `?` the key map. Dialogs own focus and shortcuts until dismissal, then restore focus.
 
@@ -108,7 +109,7 @@ Not yet: no editing, no search.
 | Place | Shows |
 | --- | --- |
 | left rail | layers, board counts, rules, the stackup layer by layer with finish and total |
-| DRC, ERC | findings with pill, marker and refs, the id on hover; a click focuses it and zooms, a recompile keeps it by fingerprint |
+| DRC, ERC | collapsible groups by rule, with severity and affected refs on each row. Hover highlights the finding in the previews, and clicking focuses it. A recompile keeps the focus by fingerprint. |
 | Schematic | the circuit instance tree, or flat parts, with a filter |
 | BOM, Nets | rows and nets; a routed net shows length in mm, `/` target, a red mark outside it |
 | Part | value, footprint id, position, side, fields, source range, pad to net; Circuit with an instance selected |

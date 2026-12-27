@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { schematicFinding } from './schematic-findings'
 import Bubble from './Bubble.vue'
+import VisibilityTools from './VisibilityTools.vue'
 import { dotTitle } from './finding-marks'
 // every length here is in sheet mm, the unit of the view box
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -42,6 +43,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   hover: [HoverTarget | null]
   pick: [Hit | null, Mods]
+  finding: [string, Mods]
   enter: [Hit | null]
   'update:split': [boolean]
 }>()
@@ -76,7 +78,18 @@ const vbStr = computed(() => vb.value.map(v => +v.toFixed(4)).join(' '))
 const vars = computed(() => schVars(props.board.schematic.svg?.themes?.[props.theme]))
 const markup = computed(() => `<style>${props.board.schematic.svg?.style ?? ''}</style>${props.board.schematic.svg?.markup ?? ''}`)
 const hide = computed(() => [...props.hidden].map(h => `hide-${h}`))
-const findings = computed(() => props.board.erc.filter(schematicFinding))
+const findings = computed(() => (prefs.erc === false || props.hidden.has('findings') ? [] : props.board.erc.filter(schematicFinding)))
+const hoverFinding = ref<string | null>(null)
+const activeFindingIds = computed(() => {
+  const board = ctx.board
+  return new Set([
+    hoverFinding.value ?? '',
+    ...props.sel.refs,
+    ...(board.hover.item?.refs ?? []),
+    ...(board.remote?.board === props.board.name ? (board.remote.hover?.refs ?? []) : []),
+  ])
+})
+const findingLabels = computed(() => findings.value.filter(d => activeFindingIds.value.has(d.id)))
 
 function fit(animate = true) {
   show(drawnBox(props.drawing), animate)
@@ -188,7 +201,7 @@ function syncFocus() {
   if (f && (f.n !== focusN || (finding && changedFrame))) {
     tx.begin(finding ? 'finding' : 'frame', snapshot())
     animateTo(fitBox(focusBox(f)))
-    if (f.pulse) pulse.value = { at: f.at, n: f.n }
+    if (f.pulse) pulse.value = { at: f.at, n: f.n, finding }
   }
   focusN = f?.n
 }
@@ -225,7 +238,10 @@ const hitAt = (e: PointerEvent) => schHit(props.drawing, toView(e), Math.max(px.
 /** A schematic hit as the selection reads it: a symbol its part, a pin its pad, a wire or label its net, a sheet its group. */
 const hitOf = (h: SchHit | null): Hit | null =>
   h ? { kind: h.kind === 'symbol' ? 'body' : h.kind, ref: h.kind === 'sheet' ? h.key.slice('sheet:'.length) : (h.ref ?? null), net: h.net ?? null, pad: h.pin ?? null } : null
-const hoverRef = useHover({ hit: () => hitOf(hover.value), site: () => props.board, sel: () => props.sel, deep: () => prefs.deep, hover: ctx.board.hover }, h => emit('hover', h))
+const hoverRef = useHover(
+  { hit: () => hitOf(hover.value), site: () => props.board, sel: () => props.sel, deep: () => prefs.deep, finding: () => hoverFinding.value, hover: ctx.board.hover },
+  h => emit('hover', h),
+)
 
 usePinch(
   host,
@@ -245,30 +261,44 @@ usePointer(
   onLeave,
 )
 
+function findingAt(e: MouseEvent): string | null {
+  for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+    const marker = el.closest<SVGElement>('[data-finding]')
+    if (marker && svg.value?.contains(marker)) return marker.dataset.finding ?? null
+  }
+  return null
+}
 function onMove(e: PointerEvent) {
   const r = host.value?.getBoundingClientRect()
   if (r) pointer.value = [e.clientX - r.left, e.clientY - r.top]
   if (pan(e)) {
+    hoverFinding.value = null
     hover.value = null
     return
   }
   if (!pointerInside(host.value, e)) return onLeave()
   const p = toView(e)
   cursor.value = p
-  const h = hitAt(e)
+  hoverFinding.value = findingAt(e)
+  const h = hoverFinding.value ? null : hitAt(e)
   if (h?.key !== hover.value?.key) hover.value = h
 }
 function onUp(e: PointerEvent) {
   if (!release() || !pointerInside(host.value, e)) return
-  emit('pick', hitOf(hitAt(e)), modsOf(e))
+  const finding = findingAt(e)
+  if (finding) emit('finding', finding, modsOf(e))
+  else emit('pick', hitOf(hitAt(e)), modsOf(e))
 }
 function onDouble(e: MouseEvent) {
-  emit('enter', hitOf(hitAt(e as PointerEvent)))
+  if (!findingAt(e)) emit('enter', hitOf(hitAt(e as PointerEvent)))
 }
 function onLeave() {
+  hoverFinding.value = null
   hover.value = null
   cursor.value = null
 }
+
+watch(() => [prefs.erc, props.hidden.has('findings'), keyOfSite(props.board), props.board.erc], onLeave)
 
 // the overlay: a halo copy of each marked element under a copy in its own colours, one class per highlight state
 const esc = (s: string) => CSS.escape(s)
@@ -348,7 +378,7 @@ watch(() => [props.board, props.drawn, (props.hoverRefs ?? []).join(), props.hov
   flush: 'post',
 })
 
-const pulse = ref<{ at: [number, number]; n: number } | null>(null)
+const pulse = ref<{ at: [number, number]; n: number; finding: boolean } | null>(null)
 let pulseTimer = 0
 watch(pulse, p => {
   if (!p) return
@@ -400,14 +430,19 @@ const hoverText = computed(() => {
       </g>
       <g ref="content" class="sch-markup" v-html="markup"></g>
       <g ref="hl" class="sch-hl"></g>
-      <g v-if="!hidden.has('findings')" class="drc">
-        <g v-for="(d, i) in findings" :key="i" :class="d.severity">
+      <g v-if="findings.length" class="drc">
+        <g v-for="d in findings" :key="d.id" :class="[d.severity, { focus: activeFindingIds.has(d.id) }]" :data-finding="d.id">
+          <circle class="hit" :cx="d.at[0]" :cy="d.at[1]" :r="px * 7" />
           <circle :cx="d.at[0]" :cy="d.at[1]" :r="px * 7" />
           <circle class="dot" :cx="d.at[0]" :cy="d.at[1]" :r="px * 1.5" />
-          <title>{{ dotTitle(d) }}</title>
         </g>
       </g>
-      <circle v-if="pulse" :key="pulse.n" class="pulse" :cx="pulse.at[0]" :cy="pulse.at[1]" :r="px * 6">
+      <g v-if="findingLabels.length" class="drc-lines">
+        <text v-for="d in findingLabels" :key="d.id" :class="d.severity" :data-finding="d.id" :x="d.at[0] + px * 8" :y="d.at[1] - px * 7" :font-size="px * 11">
+          {{ dotTitle(d) }}
+        </text>
+      </g>
+      <circle v-if="pulse && (!pulse.finding || (prefs.erc !== false && !hidden.has('findings')))" :key="pulse.n" class="pulse" :cx="pulse.at[0]" :cy="pulse.at[1]" :r="px * 6">
         <animate attributeName="r" :values="`${px * 6};${px * 40}`" dur="0.6s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" :keySplines="EASE_OUT_SPLINE" />
         <animate
           attributeName="stroke-opacity"
@@ -435,6 +470,7 @@ const hoverText = computed(() => {
       <button class="icon" :class="{ on: prefs.grid }" :aria-pressed="prefs.grid" title="Schematic grid" aria-label="Grid" @click="toggleGrid">
         <svg viewBox="0 0 16 16"><path d="M2 5.5h12M2 10.5h12M5.5 2v12M10.5 2v12" /></svg>
       </button>
+      <VisibilityTools :ctx="ctx" :drc="false" :parts="false" />
       <button class="text" :class="{ on: split }" :aria-pressed="split" title="Show the 2D board beside the schematic" @click="emit('update:split', !split)">Board</button>
     </div>
     <Bubble v-if="hoverText" :x="pointer[0]" :y="pointer[1]"

@@ -18,6 +18,7 @@ const { createViewer } = await import('../src/shell.ts')
 const { createPane, mountedViews } = await import('../src/pane.ts')
 const { parseViewQuery } = await import('../src/query.ts')
 const { createSync } = await import('../src/sync.ts')
+const { useFindings } = await import('../src/use/findings.ts')
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 const page = (extra = {}) => createViewer({ boards: [facetSet(fixture())], single: true, path: '/', baseUrl: '/', ...extra })
 
@@ -56,6 +57,65 @@ test('an IDE checks pane observes findings even before a finding is selected and
   await tick()
   assert.equal(shell.pane('Fx').mode, 'checks', 'the fourth dedicated pane remains fixed')
   shell.stop()
+  const preview = page({ ide: true, ideSearch: '?ide=1&view=3d&panel=0' })
+  assert.ok(preview.observing().facets.includes('findings'), 'preview toolbar badges also need the findings')
+  preview.stop()
+})
+
+test('a board ERC without a position focuses the footprint named in its message', async () => {
+  const b = fixture()
+  b.erc = [{ id: 'erc:pin-type:test', kind: 'erc', rule: 'pin-type', severity: 'error', at: [0, 0], mark: null, message: 'R1.1 has the wrong pin type', refs: [] }]
+  const shell = page({ boards: [facetSet(b)] })
+  const ctx = shell.context('Fx')
+  ctx.pane.mode = '2d'
+  useFindings(ctx).gotoFinding(ctx.board.site.erc[0])
+  await tick()
+  assert.deepEqual(ctx.pane.focus?.at, b.footprints[0].at)
+  shell.stop()
+})
+
+test('check visibility follows the PCB source across loads and parts starts visible', () => {
+  const storage = new Map()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+  })
+  function open(root, entry = 'main.pcb.tsx') {
+    const shell = page({ entries: { Fx: entry }, workspace: { single: true, scopes: [{ root }] } })
+    shell.mountPrefs()
+    return { shell, view: shell.context('Fx') }
+  }
+  try {
+    const first = open('/projects/one')
+    first.view.toggle('drc')
+    first.view.toggle('parts')
+    assert.deepEqual([first.view.prefs.drc, first.view.prefs.erc, first.view.prefs.parts], [false, true, false])
+    first.shell.stop()
+
+    const same = open('/projects/one')
+    assert.deepEqual([same.view.prefs.drc, same.view.prefs.erc, same.view.prefs.parts], [false, true, true])
+    same.view.toggle('erc')
+    same.view.toggle('drc')
+    same.shell.stop()
+
+    for (const [root, entry, expected] of [
+      ['/projects/one', 'main.pcb.tsx', [true, false]],
+      ['/projects/one', 'another.pcb.tsx', [true, true]],
+      ['/projects/two', 'main.pcb.tsx', [true, true]],
+    ]) {
+      const { shell, view } = open(root, entry)
+      assert.deepEqual([view.prefs.drc, view.prefs.erc], expected)
+      shell.stop()
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete globalThis.localStorage
+  }
 })
 
 test('canonical finding-only changes relay without a second selection store', () => {

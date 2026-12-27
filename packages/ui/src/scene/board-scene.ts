@@ -54,6 +54,7 @@ export interface ScenePick {
   ref?: string
   group?: string
   at: [number, number]
+  point: THREE.Vector3
 }
 /** A layer of the exploded stack named beside it. */
 export interface Callout {
@@ -191,7 +192,7 @@ export class BoardScene {
   private wasRim = ''
   private see = new Set<THREE.Object3D>()
   private seeList: THREE.Object3D[] | null = null
-  private pickable: THREE.Mesh[] | null = null
+  private pickable: { items: THREE.Mesh[]; orbitOnly: THREE.Mesh[] } | null = null
   private warmList: THREE.Mesh[] = []
   private sep = -1
   private frame = new THREE.Matrix4()
@@ -213,7 +214,7 @@ export class BoardScene {
   setFacets(b: SiteData, changed: ReadonlySet<FacetName>): { refs: Promise<void> | null } | null {
     const was = this.b
     this.b = b
-    if (!was || changed.has('shapes') || b.outline !== was.outline) return this.build(b)
+    if (!was || changed.has('shapes') || b.outline !== was.outline || b.references !== was.references) return this.build(b)
     if ((changed.has('meta') || changed.has('model')) && b.footprints !== was.footprints) {
       this.placeBodies(b)
       this.repaint()
@@ -403,7 +404,7 @@ export class BoardScene {
     const t = mask.thickness[side]
     const m = this.slabMesh(slabJob(b, t, [], cuts), cuts.length, this.mats!.mask[side].bare, queue)
     m.position.z = side === 'F' ? this.slices.get('F.Cu')!.z0 : this.slices.get('B.Cu')!.z1 - t
-    m.userData.pick = false
+    m.userData.pick = 'orbit'
     m.userData.base = m.material
     this.masks.push(m)
     return m
@@ -514,7 +515,16 @@ export class BoardScene {
       return out
     }
     this.bodyMeshes.set(fp.ref, meshesOf(g))
-    const step = fp.step && this.opts.step?.(fp, face, b)
+    const mounted = b.references?.filter(r => r.part === fp.ref && r.mesh)
+    const loadReference = this.opts.reference
+    const step =
+      mounted?.length && loadReference
+        ? Promise.all(mounted.map(r => loadReference(r, b))).then(models => {
+            const group = new THREE.Group()
+            for (const model of models) if (model) group.add(model)
+            return group.children.length ? group : null
+          })
+        : fp.step && this.opts.step?.(fp, face, b)
     if (step) {
       const my = this.gen
       loads.push(
@@ -535,7 +545,7 @@ export class BoardScene {
   /** The references, each exploding with the side it mates on; resolves once all have landed. */
   private placeReferences(b: SiteData, my: number): Promise<void> | null {
     const load = this.opts.reference
-    const refs = (b.references ?? []).filter(r => r.mesh)
+    const refs = (b.references ?? []).filter(r => r.mesh && !r.part)
     if (!load || !refs.length) return null
     return Promise.all(
       refs.map(r =>
@@ -566,7 +576,8 @@ export class BoardScene {
       if (my !== this.gen) return
       this.meshed = true
       this.pickable = null
-      this.warmList = this.pickList().filter(m => m.userData.warmIndex)
+      const { items, orbitOnly } = this.pickList()
+      this.warmList = [...items, ...orbitOnly].filter(m => m.userData.warmIndex)
       this.opts.meshed?.()
       this.opts.changed()
       if (loads.length) Promise.all(loads).then(finish)
@@ -853,7 +864,7 @@ export class BoardScene {
   private visibility() {
     const hid = this.p.hidden
     for (const [name, g] of this.groups) {
-      if (/\.(Cu|SilkS|Mask)$/.test(name) || name === 'References') g.visible = !hid.has(name)
+      if (/\.(Cu|SilkS|Mask)$/.test(name) || name === 'References' || name.startsWith('bodies:')) g.visible = !hid.has(name)
     }
     const barrels = this.groups.get('barrels')
     if (barrels && this.b) barrels.visible = copperIds(this.b.copper).some(id => !hid.has(id))
@@ -991,7 +1002,7 @@ export class BoardScene {
       ix.byNet(n).forEach(item)
       for (const [bt, id] of items.nets.get(n) ?? []) if (!isMaskGroup(bt.group.name) && !bt.info(id)?.items?.some(i => this.poseIds.has(i.id))) add(bt.own(id))
     }
-    for (const r of parts) for (const m of this.bodyMeshes.get(r) ?? []) out.add(m)
+    for (const r of parts) for (const m of this.bodyMeshes.get(r) ?? []) if (this.groups.get(this.groupOf(m) ?? '')?.visible) out.add(m)
     return [...out]
   }
 
@@ -1083,9 +1094,10 @@ export class BoardScene {
   // ---- pick ----
 
   /** What a ray tests: each shown batch whole through its pick mesh, the instances, the slots and the members drawn alone; never a batch's draws. */
-  private pickList(): THREE.Mesh[] {
+  private pickList() {
     if (this.pickable) return this.pickable
-    const out: THREE.Mesh[] = []
+    const items: THREE.Mesh[] = [],
+      orbitOnly: THREE.Mesh[] = []
     const walk = (o: THREE.Object3D) => {
       const m = o as THREE.Mesh
       const whole = o.userData.batch?.pick === o
@@ -1097,12 +1109,13 @@ export class BoardScene {
           indexRaycast(m)
           m.userData.indexed = true
         }
-        out.push(m)
+        if (m.userData.pick === 'orbit') orbitOnly.push(m)
+        else items.push(m)
       }
       for (const c of o.children) walk(c)
     }
     walk(this.root)
-    return (this.pickable = out)
+    return (this.pickable = { items, orbitOnly })
   }
   /** Build pick grids while `left()` ms remain; true while some are left. */
   warm(left: () => number): boolean {
@@ -1113,13 +1126,20 @@ export class BoardScene {
   /** What a ray in world space picks: of its hits within a hair of the nearest the item of lowest rank, never a piece out of the drawing or what the last edit made stale. */
   pick(ray: THREE.Ray, stale: Stale): ScenePick | null {
     this.ray.ray.copy(ray)
-    const hits = this.ray.intersectObjects(this.pickList(), false).filter(h => !h.object.userData.batch || h.object.userData.batch.itemAt(h.faceIndex ?? -1))
+    const hits = this.ray.intersectObjects(this.pickList().items, false).filter(h => !h.object.userData.batch || h.object.userData.batch.itemAt(h.faceIndex ?? -1))
     if (!hits.length) return null
     const group = this.groupOf(hits[0].object)
     const best = bestHit(hits, i => (i.kind === 'body' ? !!i.ref && stale.refs.has(i.ref) : stale.ids.has(i.id)))
-    const local = this.root.worldToLocal(hits[0].point.clone())
-    const at: [number, number] = [local.x, -local.y]
-    return best && best.info ? { ...best, group, at } : { info: null, group, at }
+    const point = hits[0].point
+    const local = this.root.worldToLocal(point.clone())
+    return { ...(best ?? { info: null }), group, at: [local.x, -local.y], point }
+  }
+
+  /** A press also sees surfaces that let selection through, including bare mask and reference boards. */
+  orbitPoint(ray: THREE.Ray, picked: ScenePick | null): THREE.Vector3 | undefined {
+    this.ray.ray.copy(ray)
+    const hit = this.ray.intersectObjects(this.pickList().orbitOnly, false)[0]
+    return hit && (!picked || hit.distance < ray.origin.distanceTo(picked.point)) ? hit.point : picked?.point
   }
 
   // ---- pose ----

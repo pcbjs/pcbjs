@@ -11,4 +11,5 @@ export function changedFacets(was: SiteData | undefined, now: SiteData): Set<Fac
 }
 
 /** Whether new board data remakes the 3D scene: new shapes or a new outline remake the board, new footprints the bodies; the findings, the schematic and the fab set never do. */
-export const remakes = (was: SiteData | undefined, now: SiteData): boolean => !was || was.shapes !== now.shapes || was.footprints !== now.footprints || was.outline !== now.outline
+export const remakes = (was: SiteData | undefined, now: SiteData): boolean =>
+  !was || was.shapes !== now.shapes || was.footprints !== now.footprints || was.outline !== now.outline || was.references !== now.references

@@ -1,12 +1,12 @@
 // A board as the components take it: site data, a `?pcb:board` ref whose facets load as views need them, or its store. Components
 // given the same board share one BoardStore and one pane, so two views share selection and hover with no provider.
-import { effectScope, markRaw, onMounted, provide, reactive, toRaw } from 'vue'
+import { effectScope, markRaw, onMounted, provide, ref, toRaw } from 'vue'
 import type { SiteData } from '@pcbjs/core/site-data'
 import { facetHash, facetSet, type BoardRef, type FacetName } from '@pcbjs/core/site-facets'
 import { createBoard, wanted, type BoardStore } from './board-store'
 import { createPane, paneEffects } from './pane'
 import { commandBus } from './keys'
-import { injectPane, PANE, type PaneContext, type ViewPrefs } from './context'
+import { checkSource, checkViewPrefs, injectPane, PANE, sharedViewPrefs, type PaneContext, type ViewToggle } from './context'
 import { openTarget } from './open'
 import { connectBoard } from './connect'
 import { sessionSocket, type Transport } from './transport'
@@ -145,12 +145,14 @@ export function useBoard(input: BoardInput): BoardStore {
 
 // the pane, preferences and command bus the components of a board on their own share
 const own = new WeakMap<BoardStore, PaneContext>()
+const mounted = ref(false)
+const sourcePrefs = checkViewPrefs(() => mounted.value)
 /** What the components of a board share outside a board page: one pane, light theme until a component's theme says otherwise. */
 export function boardContext(board: BoardStore): PaneContext {
   let c = own.get(board)
   if (c) return c
   const pane = createPane('2d')
-  const prefs: ViewPrefs = reactive({ grid: true, ratsnest: true, deep: false, theme: null })
+  const prefs = sourcePrefs(sharedViewPrefs(), () => checkSource(board.ref?.entry))
   effectScope(true).run(() => paneEffects(board, pane))
   const say = (text: string, err = false) => (err ? console.warn(`pcbjs: ${text}`) : undefined)
   c = markRaw({
@@ -160,7 +162,7 @@ export function boardContext(board: BoardStore): PaneContext {
     commands: markRaw(commandBus()),
     shell: null,
     theme: () => prefs.theme ?? 'light',
-    toggle: (k: 'grid' | 'ratsnest') => (prefs[k] = !prefs[k]),
+    toggle: (k: ViewToggle) => (prefs[k] = !prefs[k]),
     say,
     open: async (t, quiet, external) => {
       if (board.site) await openTarget(board.site, t, say, quiet, { editable: board.edit.mode?.mode === 'rw', external })
@@ -177,6 +179,9 @@ export function usePane(input: BoardInput | undefined, want: readonly FacetName[
   if (!input) throw new Error('pcbjs: a component outside a board page needs its board prop')
   const c = boardContext(useBoard(input))
   provide(PANE, c)
-  onMounted(() => c.board.want(want))
+  onMounted(() => {
+    mounted.value = true
+    c.board.want(want)
+  })
   return c
 }

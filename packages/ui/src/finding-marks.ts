@@ -3,6 +3,8 @@
 // Board mm, y down; screen layout in CSS pixels.
 import type { SiteData, SiteFinding } from '@pcbjs/core/site-data'
 import { refNet } from '@pcbjs/core/ref'
+import { ercTarget, knownRefs } from './schematic'
+import { refsOfUids } from './source'
 
 type Pt = [number, number]
 export type Severity = SiteFinding['severity']
@@ -60,6 +62,13 @@ export function markAt(d: Pick<SiteFinding, 'mark' | 'at'>): Pt | null {
   const m = d.mark
   if (m && 'line' in m) return [(m.line[0][0] + m.line[1][0]) / 2, (m.line[0][1] + m.line[1][1]) / 2]
   return m ? [m.at[0], m.at[1]] : d.at
+}
+
+/** The placed part an ERC finding names when it has no board marker or position. */
+export function findingPart(b: SiteData, d: SiteFinding) {
+  if (d.kind !== 'erc' || d.layer === 'sch' || d.mark || d.at?.some(x => x !== 0)) return null
+  const target = ercTarget(d, knownRefs(b), d.items?.length ? refsOfUids(b, d.items) : undefined)
+  return target?.kind === 'ref' ? (b.footprints.find(f => f.ref === target.ref) ?? null) : null
 }
 
 /** The DRC findings drawn as lines, by their marks: those on one ratsnest line together, a failed leg's own line apart, the same leg once. */
@@ -135,36 +144,25 @@ export function spread(boxes: readonly LabelBox[], lift: Pt, gap: number): Pt[] 
   })
 }
 
-/** What focuses a ratsnest label: the DRC tab open, the line under the pointer, the findings in focus or selected. */
-export interface LabelFocus {
-  review: boolean
-  hover: number | null
-  ids: ReadonlySet<string>
+/** Selected findings retain their labels. A hovered line supplies one label when it groups several findings. */
+export function lineLabels(line: FindingLine, ids: ReadonlySet<string>, hovered: boolean): SiteFinding[] {
+  const selected = line.findings.filter(d => ids.has(d.id))
+  return hovered && !selected.includes(line.findings[0]) ? [line.findings[0], ...selected] : selected
 }
-
-/** The lines whose labels show: all of them in the DRC tab, else only the hovered one, else those holding a focused or selected finding. */
-export function shownLines(lines: readonly FindingLine[], f: LabelFocus): Set<number> {
-  if (f.review) return new Set(lines.map((_, i) => i))
-  if (f.hover !== null) return new Set([f.hover])
-  return new Set(lines.flatMap((l, i) => (l.findings.some(d => !!d.id && f.ids.has(d.id)) ? [i] : [])))
-}
-
-/** Whether a note's label shows: a marker's always, a line's when its line does. */
-export const noteShown = (n: Pick<FindingNote, 'line'>, shown: ReadonlySet<number>) => n.line === null || shown.has(n.line)
 
 /** The ratsnest stroke: dashes with round caps, `dash` and `gap` line widths long; the plain width at the default fit, kept between a floor and a ceiling in CSS px; a finding line and the focused one wider by these ratios, each at its opacity. */
 export const RATS = {
-  fit: 1.2,
-  floor: 0.8,
-  ceiling: 2.5,
+  fit: 0.85,
+  floor: 0.55,
+  ceiling: 1.8,
   /** how fast the width follows the zoom: 1 would be linear */
   grow: 0.4,
   dash: 3,
   gap: 2,
   /** the pointer target: the solid line under the dashes at the drawn width, never narrower than this */
   hit: 6,
-  ratio: { plain: 1, finding: 1.5, focus: 2 },
-  opacity: { plain: 0.75, finding: 0.9, focus: 1 },
+  ratio: { plain: 1, finding: 1, focus: 2 },
+  opacity: { plain: 0.42, finding: 0.46, focus: 1 },
 } as const
 export type RatsKind = keyof typeof RATS.ratio
 

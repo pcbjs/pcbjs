@@ -115,7 +115,7 @@ const compiled = await build({
     const store=createBoard('Fx');store.targets.push(${JSON.stringify(site)});
     const contexts=Object.fromEntries(['2d','sch','3d'].map(mode=>{
       const pane=createPane(mode);pane.tab='drc';effectScope(true).run(()=>paneEffects(store,pane));
-      return [mode,{board:store,pane,prefs:reactive({grid:false,ratsnest:false,deep:false,theme:'dark'}),commands:commandBus(),shell:null,theme:()=> 'dark',toggle(){},say(){},open:async()=>{}}];
+      return [mode,{board:store,pane,prefs:reactive({grid:false,ratsnest:false,drc:true,erc:true,parts:true,deep:false,theme:'dark'}),commands:commandBus(),shell:null,theme:()=> 'dark',toggle(){},say(){},open:async()=>{}}];
     }));
     const state=reactive({mode:'2d',mounted:true,clicks:0});window.demo={state,store,contexts};
     window.touchTrace=[];for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,e=>{if(e.pointerType==='touch')window.touchTrace.push([type,e.pointerId,e.clientX,e.clientY])},true);
@@ -238,8 +238,9 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
       progress(`${mode} start`)
       await evaluate(page, `window.demo.state.mode='${mode}'`)
       await until(page, `!!document.querySelector('${canvas[mode]}')`)
-      if (mode === '3d') await until(page, `!!window.__pcbjs3d&&!!document.querySelector('.view3d-note .lbl')`)
+      if (mode === '3d') await until(page, '!!window.__pcbjs3d')
       await sleep(600)
+      assert.equal(await evaluate(page, "document.querySelectorAll('.drc-lines text,.view3d-note').length"), 0, `${mode} checks tab leaves idle findings unlabelled`)
       if (mode === '2d')
         await evaluate(
           page,
@@ -276,6 +277,20 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
       const targets = [canvas[mode], mode === '3d' ? '.view3d-note .lbl' : mode === '2d' ? '.board-svg .drc path' : '.sch-svg .drc circle']
       if (mode === '2d') targets.push('.outer-control')
       for (const target of targets) {
+        if (target.includes('.lbl')) {
+          await evaluate(page, `window.demo.store.remote={board:'Fx',hover:{ids:[],refs:['drc:unconnected:bbbbbbbbbbbb'],net:null}}`)
+          await until(page, "document.querySelector('.view3d-note .lbl')?.textContent.trim()==='B'")
+          await evaluate(page, 'window.demo.contexts["3d"].prefs.drc=false')
+          await until(page, "!document.querySelector('.view3d-note')")
+          await evaluate(page, 'window.demo.contexts["3d"].prefs.drc=true')
+          await until(page, "document.querySelector('.view3d-note .lbl')?.getBoundingClientRect().x > 0")
+          const beforeOrbit = await state(page, mode)
+          const [x, y] = await point(page, target)
+          await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40, y: y + 30, button: 'left', buttons: 1 })
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 40, y: y + 30, button: 'left', clickCount: 1 })
+          assert.notDeepEqual(await state(page, mode), beforeOrbit, 'the camera orbits when a drag starts on a finding label')
+        }
         await evaluate(page, `document.querySelector('${mode === '3d' ? '.view3d-buttons button' : '.bv-tools button'}').click()`)
         if (mode === '3d') await sleep(500)
         else await settledViewBox(page, mode)
@@ -308,6 +323,7 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         }
         assert.equal(await evaluate(page, 'visualViewport.scale'), pageScale, `${mode} does not zoom the page`)
         assert.equal(await evaluate(page, 'window.demo.store.sel.anchor'), anchor, `${mode} pinch does not select an entity or finding`)
+        if (target.includes('.lbl')) await evaluate(page, 'window.demo.store.remote=null')
         progress(`${mode} pinch on ${target}`)
       }
       if (mode !== '3d') {
@@ -397,14 +413,20 @@ test('mobile pinch owns the canvas, controls and DRC labels in every preview', {
         assert.equal(await evaluate(page, 'window.commits'), 0, `${mode} pinch cannot commit an assist`)
         await evaluate(page, `document.querySelector('${mode === '3d' ? '.view3d-buttons button' : '.bv-tools button'}').click()`)
         await sleep(500)
-        const at = await evaluate(
-          page,
+        const projectTarget =
           mode === '3d'
             ? `(()=>{const c=window.__pcbjs3d.camera,v=c.position.clone().set(5,-16,window.__pcbjs3d.pcb.faceZ('F.Cu')).applyMatrix4(window.__pcbjs3d.pcb.root.matrixWorld).project(c),r=document.querySelector('.view3d-canvas').getBoundingClientRect();return [r.x+(v.x+1)*r.width/2,r.y+(1-v.y)*r.height/2]})()`
-            : `(()=>{const svg=document.querySelector('.board-svg'),p=svg.createSVGPoint();p.x=5;p.y=16;const at=p.matrixTransform(svg.getScreenCTM());return [at.x,at.y]})()`,
-        )
+            : `(()=>{const svg=document.querySelector('.board-svg'),p=svg.createSVGPoint();p.x=5;p.y=16;const at=p.matrixTransform(svg.getScreenCTM());return [at.x,at.y]})()`
+        const at = await evaluate(page, projectTarget)
         const target = await evaluate(page, `document.elementFromPoint(${at[0]},${at[1]})?.outerHTML.slice(0,300)`)
         assert.ok(mode !== '3d' || target.includes('<canvas'), `${mode} assist target ${at}: ${target}`)
+        if (mode === '3d') {
+          const before = await state(page, mode)
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at[0], y: at[1], deltaX: 0, deltaY: -700 })
+          await until(page, `__pcbjs3d.camera.position.distanceTo(__pcbjs3d.camera.position.clone().fromArray(${JSON.stringify(before)})) > 1`)
+          const [x, y] = await evaluate(page, projectTarget)
+          assert.ok(Math.hypot(x - at[0], y - at[1]) < 1, '3D wheel zoom keeps the off-centre placement target under the cursor')
+        }
         await touch(page, 'touchStart', [at])
         await touch(page, 'touchEnd', [])
         await until(page, 'window.commits===1')
