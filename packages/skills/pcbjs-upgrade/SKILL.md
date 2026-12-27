@@ -5,7 +5,7 @@ description: Upgrade a pcbjs project to a newer pcbjs release and verify the boa
 
 # Upgrade a pcbjs project
 
-Before 1.0 a minor release may break, a patch may not. Every `@pcbjs/*` package of one release train shares the train's version, and `@pcbjs/pcbjs` pins the exact set, so upgrade them together.
+Before 1.0, a minor release may break compatibility. Keep components on the same major and minor version. Patch versions can differ. Use the dependency versions pinned by `@pcbjs/pcbjs`.
 
 ## Work split and reading
 

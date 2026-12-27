@@ -23,6 +23,18 @@ npm run dev
 
 The viewer opens at the address printed by `dev`, normally `http://localhost:5173`. Keep it running while editing.
 
+## Upgrade a 0.1 project
+
+Stop the preview server. Update the packages in your project together. For a generated starter, run
+
+```sh
+npm i -D @pcbjs/pcbjs@latest @pcbjs/core@latest @pcbjs/lib@latest @pcbjs/fab@latest
+npx pcbjs doctor
+npx pcbjs check --fresh=all
+```
+
+Include any other pcbjs components your project imports directly in the same install. Review new connectivity findings before restarting the viewer. In 0.2, copper must touch to connect. Tiny gaps that earlier versions accepted can now leave a net open.
+
 ## Use the current source
 
 Clone the repository and build its packages, then create Blinky inside its examples workspace:

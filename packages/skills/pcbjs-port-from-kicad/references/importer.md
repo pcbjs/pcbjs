@@ -30,6 +30,7 @@
 - `net_tie_pad_groups` as `netTie`, so a Kelvin shunt's sense tabs touch its pads without a `short`.
 - `remove_unused_layers` keeps only the layers a track or zone joins in some placement.
 - Footprints that differ only in element order, courtyard, 1 µm coordinates or pad zone connections merge into one module; the zone connections become a placement `thermal` map.
+- Use `silk: 'rules'` on library footprints to raise thin strokes to the board minimum. Recheck clearances after widening.
 - `withPins(kicadFootprint('Lib:Name', { silk: 'none', model }), names)` reads a library footprint in code, so the `.kicad_mod` stays the single source. Its pins are the pad numbers; `withPins` renames them. The libraries searched are the project's `.pretty` folders, `kicad.footprints` in the config, `KICAD_FOOTPRINTS` and the installed library.
 
 ## Rules

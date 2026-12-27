@@ -28,10 +28,10 @@ A common way to get some of this today is a Python script that writes or edits a
 | Feedback loop | run the script, reload the board, look | save, and the viewer recompiles in place |
 | Schematic | a full schematic editor with symbols and sheets | typed circuits and source-defined schematic drawings |
 | Interactive work | push and shove routing, a mature GUI | source-linked placement and trace editing in synchronized previews |
-| Maturity | decades of production use | 0.1.0, the first stable release |
+| Maturity | decades of production use | 0.2 series, pre-1.0 |
 
 KiCad remains a better fit for teams that depend on its full schematic editor, push-and-shove routing or existing GUI workflows. pcbjs is for boards that are generated, parametric or repetitive, for designs that live in a code review, and for an agent that writes the board as code and reads the findings. Coming from KiCad, [Coming from KiCad](/docs/kicad) says what carries over one to one, and [Importing from KiCad](/docs/import) turns a `.kicad_pcb` or a footprint into pcbjs code.
 
 ## What it is not, yet
 
-Version 0.1.0 supports schematic drawings and interactive source edits, but does not provide push-and-shove routing or KiCad export. Length tuning adds serpentines after routing and never reroutes to make room. [Development](/docs/development) keeps the full list of what is not there yet, and [Design](/docs/design) explains why the compiler is built the way it is.
+pcbjs supports schematic drawings and interactive source edits, but does not provide push-and-shove routing or KiCad export. Length tuning adds serpentines after routing and never reroutes to make room. [Development](/docs/development) keeps the full list of what is not there yet, and [Design](/docs/design) explains why the compiler is built the way it is.

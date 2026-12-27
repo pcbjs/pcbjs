@@ -10,7 +10,7 @@ Design a PCB as TypeScript and JSX and see it beside the code. The extension run
 
 ## Features
 
-- Live preview in panes beside the code: 2D, 3D and schematic, recompiled as you type.
+- Live preview in panes beside the code: 2D layout, 3D model, schematic and DRC/ERC findings, updated as you type.
 - Cursor to board: the item under the cursor lights up in every view.
 - Board to code: a selection on the board selects its code; the chip's Open placement and Open definition open the line that placed it and the footprint definition.
 - Hovers with a picture of what the code drew, its values and its findings.
@@ -23,7 +23,7 @@ Design a PCB as TypeScript and JSX and see it beside the code. The extension run
 
 ## Get started
 
-1. Install pcbjs in a project, Node 22.12 or newer: `npm install -D @pcbjs/pcbjs@^0.1.0`, or run `pcbjs: Create project in workspace` and let the extension do it.
+1. Install pcbjs in a project, Node 22.12 or newer: `npm i -D @pcbjs/pcbjs`, or run `pcbjs: Create project in workspace` and let the extension do it.
 2. Open `pcb.tsx` and press ctrl+alt+2, cmd+alt+2 on macOS, for the 2D view beside it.
 3. Edit the code; the board follows.
 

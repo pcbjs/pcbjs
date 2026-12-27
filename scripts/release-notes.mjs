@@ -1,4 +1,4 @@
-// Prints the GitHub Release notes of the train in the tree: each package's changelog section for the train version, without dependency bumps.
+// Collect shared changesets once, retaining multiline descriptions and their package names.
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -14,32 +14,24 @@ function section(changelog, version) {
   return lines.slice(start + 1, end < 0 ? undefined : end)
 }
 
-function withoutDependencyBumps(lines) {
-  const kept = []
-  let skipping = false
-  for (const line of lines) {
-    if (line.startsWith('- ')) skipping = line.startsWith('- Updated dependencies')
-    else if (!line.startsWith(' ') && line.trim()) skipping = false
-    if (!skipping) kept.push(line)
-  }
-  return kept
-}
-
-const parts = []
+const changes = new Map()
 const links = []
 const tag = encodeURIComponent(`@pcbjs/pcbjs@${train}`)
 for (const dir of readdirSync(root).sort()) {
   if (!existsSync(join(root, dir, 'CHANGELOG.md'))) continue
   const { name, version } = JSON.parse(read(dir, 'package.json'))
   if (version !== train) continue
-  const lines = withoutDependencyBumps(section(read(dir, 'CHANGELOG.md'), version))
-  if (!lines.some(line => line.startsWith('- '))) continue
-  const body = lines
-    .map(line => (line.startsWith('### ') ? `#${line}` : line))
-    .join('\n')
-    .trim()
-  parts.push(`## ${name}\n\n${body}`)
+  const body = section(read(dir, 'CHANGELOG.md'), version).join('\n')
+  for (const entry of body.split(/^(?=- |### )/m)) {
+    if (!entry.startsWith('- ') || entry.startsWith('- Updated dependencies')) continue
+    const note = entry.trim()
+    if (!changes.has(note)) changes.set(note, [])
+    changes.get(note).push(name)
+  }
   links.push(`- [${name}](https://github.com/pcbjs/pcbjs/blob/${tag}/packages/${dir}/CHANGELOG.md)`)
 }
-const notes = parts.join('\n\n')
+const notes = [...changes]
+  .sort((a, b) => b[1].length - a[1].length)
+  .map(([note, packages]) => (packages.length === links.length ? note : `${note}\n\n  _${packages.join(', ')}_`))
+  .join('\n\n')
 process.stdout.write((notes.length <= 100000 ? notes : `Changes in pcbjs ${train} are detailed in the package changelogs:\n\n${links.join('\n')}`) + '\n')

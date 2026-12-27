@@ -44,7 +44,7 @@ Inventories record source/test traceability and remaining acceptance. A command 
 | Stage/route/model caches | Compiler identities, cache keys and format-specific revisions | Generated caches are disposable implementation data, not stable user-authored interchange |
 | Fabrication formats | Exporter-specific encoding, precision, units and validation | A valid container is not proof of circuit correctness or complete manufacturing review |
 
-There is no complete language-neutral schema registry for every record today. Exact record shapes are primarily declared in TypeScript, with runtime checks at individual boundaries. Version 0.1.0 does not promise broader format stability or validation coverage than its declarations and tests establish.
+There is no complete language-neutral schema registry for every record today. Exact record shapes are primarily declared in TypeScript, with runtime checks at individual boundaries. pcbjs does not promise broader format stability or validation coverage than its declarations and tests establish.
 
 ## Updating a contract
 

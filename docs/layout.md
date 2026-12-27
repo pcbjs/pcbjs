@@ -58,7 +58,9 @@ For a castellated half-hole, place the bore center on the routed `Edge.Cuts` pro
 <pad num={1} at="5 0" type="tht" shape="oval" size={[1.4, 2.6]} drill={0.8} castellated />
 ```
 
-The profile must cross the circular plated bore, and the pad must have copper on both faces. Off-center crossings also pass. A tangent or a bore wholly on either side produces a `castellation` error. The pad may cross the board edge without an `edge-clearance` finding. Normal clearances still apply to other pads and tracks. See [fabrication for castellated holes](fab-set.md#castellated-holes).
+The profile must cross the circular plated bore, and the pad must have copper on both faces. Off-center crossings also pass. A tangent or a bore wholly on either side produces a `castellation` error. The pad may cross the board edge without an `edge-clearance` finding. Normal clearances still apply to other pads and tracks.
+
+Connect traces on the board side of the cut. Connectivity uses the full copper artwork, so a connection made only in the overhang disappears when the profile is routed. See [fabrication for castellated holes](fab-set.md#castellated-holes).
 
 ## Helpers
 

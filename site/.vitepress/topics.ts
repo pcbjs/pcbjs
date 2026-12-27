@@ -134,7 +134,7 @@ export function changelogPage(): string {
 
 Every \`@pcbjs/*\` package is released on one train: a package that changed gets the train's version, the others keep theirs. Each package also keeps its own CHANGELOG.md.
 
-${changelog() ?? 'No release yet. The first train is 0.1.0-beta.1; its notes appear here once Changesets writes them.'}
+${changelog() ?? 'Release notes are unavailable in this checkout.'}
 `
 }
 

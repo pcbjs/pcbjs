@@ -22,7 +22,7 @@ Each section starts with scope, invariants, authoritative definitions and verifi
 
 ## Authority and interpretation
 
-This edition defines the pcbjs 0.1.0 contracts. Earlier beta packages do not provide every API described here. The [setup guide](/guide/getting-started/npm-setup) covers the release and source-checkout workflows.
+This edition describes the pcbjs 0.2 contracts. The [setup guide](/guide/getting-started/npm-setup) covers the release and source-checkout workflows.
 
 | Evidence | What it establishes |
 | --- | --- |

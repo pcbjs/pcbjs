@@ -2,6 +2,8 @@
 
 The fab set should contain the instructions needed to manufacture the board and rebuild byte for byte. `pcbjs docs fab` and `pcbjs docs fab-set` have every file.
 
+For a plated circular hole cut by the board outline, mark the pad `castellated`. Check the finished half-hole in the preview. Keep the full drill and copper land in the fab files. Confirm the count in the generated order notes and select castellated holes when ordering.
+
 ## Markings and notes
 
 Treat silkscreen as the physical board's interface. Add text when it helps someone assemble, connect, test or identify that board, or when the owner requests it. A draft status discussed in chat is not a reason to print warnings on either side.
